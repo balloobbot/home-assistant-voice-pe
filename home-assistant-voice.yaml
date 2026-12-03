@@ -1747,13 +1747,14 @@ external_components:
     components:
       - voice_kit
     refresh: 0s
-  # Wake word audio (esphome/esphome#21885) until an ESPHome release includes it
+  # Playback rejection and wake word audio for the pinned ESPHome build
   - source:
       type: git
-      url: https://github.com/esphome/esphome
-      ref: 92723c905c72b39a60a56bfc3f110284f0a72e6c
+      url: https://github.com/balloobbot/esphome
+      ref: 6f6684585631ba6101032cef97740906c2526f10
     components:
       - api
+      - i2s_audio
       - micro_wake_word
       - voice_assistant
 
@@ -1764,6 +1765,10 @@ audio_dac:
 
 micro_wake_word:
   id: mww
+  playback_rejection:
+    speaker: i2s_audio_speaker
+    model: stop
+    window: 250ms
   microphone:
     microphone: i2s_mics
     channels: 1
