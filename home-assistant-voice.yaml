@@ -1775,6 +1775,7 @@ external_components:
       - api
       - micro_wake_word
       - voice_assistant
+    refresh: 0s
 
 audio_dac:
   - platform: aic3204
