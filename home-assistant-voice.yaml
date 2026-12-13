@@ -388,6 +388,17 @@ binary_sensor:
                 - event.trigger:
                     id: button_press_event
                     event_type: "double_press"
+                # Home Assistant can ask for a pipeline on a double press, with a pipeline of its own
+                - if:
+                    condition:
+                      and:
+                        - lambda: return id(va).is_double_press_requested();
+                        - switch.is_off: master_mute_switch
+                        - not: voice_assistant.is_running
+                    then:
+                      - delay: 300ms
+                      - voice_assistant.start:
+                          double_press: true
       # Triple Click
       #  . Exposed as an event entity. To be used in automations inside Home Assistant
       - timing:
@@ -1754,11 +1765,12 @@ external_components:
     components:
       - voice_kit
     refresh: 0s
-  # Wake word audio (esphome/esphome#21885) until an ESPHome release includes it
+  # Wake word audio (esphome/esphome#21885), live sessions and the double press start, until an ESPHome
+  # release includes them
   - source:
       type: git
-      url: https://github.com/esphome/esphome
-      ref: 92723c905c72b39a60a56bfc3f110284f0a72e6c
+      url: https://github.com/balloobbot/esphome
+      ref: voice-pe-live-session
     components:
       - api
       - micro_wake_word
@@ -1868,6 +1880,8 @@ voice_assistant:
   wake_word_audio:
     buffer_duration: 1500ms
     timeout: 2s
+  # The XMOS chip removes the echo of the speaker, so the microphone can stay open while the device speaks
+  live_session: true
   use_wake_word: false
   noise_suppression_level: 0
   auto_gain: 0 dbfs
@@ -1920,6 +1934,27 @@ voice_assistant:
               id: media_mixing_input
               decibel_reduction: 20  # Number of dB quieter; higher implies more quiet, 0 implies full volume
               duration: 0.0s         # The duration of the transition (default is no transition)
+    # A live session has no stages: the device listens and speaks until the session ends
+    - if:
+        condition:
+          lambda: return id(va).is_live_session();
+        then:
+          - lambda: id(voice_assistant_phase) = ${voice_assist_waiting_for_command_phase_id};
+          - script.execute: control_leds
+          # Enable the stop word until the session ends. The delay keeps the wake word out of it.
+          - delay: 1s
+          - if:
+              condition:
+                switch.is_off: timer_ringing
+              then:
+                - micro_wake_word.enable_model: stop
+                - wait_until:
+                    lambda: return !id(va).is_live_session();
+                - if:
+                    condition:
+                      switch.is_off: timer_ringing
+                    then:
+                      - micro_wake_word.disable_model: stop
   on_wake_word_detected:
     - if:
         condition:
