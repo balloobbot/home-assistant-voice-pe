@@ -1,0 +1,30 @@
+# Home Assistant Voice PE with digital volume.
+#
+# The XMOS chip takes its echo reference from the I2S data of the ESP32, before the DAC. In the base
+# configuration the volume is a register of the DAC, so the reference does not have the volume, and each
+# volume change changes the echo path. Here the I2S speaker scales the samples and the DAC has a fixed gain.
+# The reference then has the volume, and the echo path is the same at each volume.
+
+packages:
+  home-assistant-voice: !include home-assistant-voice.factory.yaml
+
+esphome:
+  on_boot:
+    # Before the DAC powers up, 2.5 s after its setup
+    - priority: 375
+      then:
+        # 85% is +10.5 dB, the DAC gain of the loudest volume in the base configuration
+        - audio_dac.set_volume:
+            id: aic3204_dac
+            volume: 85%
+
+speaker:
+  # Without a DAC, the I2S speaker does the volume and the mute. The mixer gives it 32 bit samples.
+  - id: !extend i2s_audio_speaker
+    audio_dac: !remove
+
+media_player:
+  # The I2S speaker maps 0..1 to -49..0 dB. These limits give -39..0 dB, the range of the base configuration.
+  - id: !extend external_media_player
+    volume_min: 0.204
+    volume_max: 1.0
