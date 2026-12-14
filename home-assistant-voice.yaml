@@ -42,6 +42,9 @@ esphome:
   on_boot:
     priority: 375
     then:
+      # Tell the voice assistant when the announcement speaker gets audio, for the echo guard of a live session
+      - lambda: |-
+          id(announcement_mixing_input).set_audible_audio_callback([]() { id(va).notify_speaker_audible(); });
       # Run the script to refresh the LED status
       - script.execute: control_leds
       - delay: 1s
@@ -1792,6 +1795,7 @@ external_components:
     components:
       - api
       - micro_wake_word
+      - mixer
       - voice_assistant
     refresh: 0s
 
@@ -1901,6 +1905,9 @@ voice_assistant:
     timeout: 2s
   # The XMOS chip removes the echo of the speaker, so the microphone can stay open while the device speaks
   live_session: true
+  # The XMOS chip cancels the first second of speech that follows a silence about 10 dB worse than the rest.
+  # Home Assistant gets noise, not the microphone, for that time, so the model does not hear its own voice.
+  live_session_echo_guard: 1500ms
   use_wake_word: false
   noise_suppression_level: 0
   auto_gain: 0 dbfs
