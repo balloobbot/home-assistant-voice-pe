@@ -47,9 +47,8 @@ void VoiceKit::read_version_() {
     return;
   }
   this->version_read_tries_ = 0;
-  // The chip starts with stage AEC (1) on channel 1. Another value shows that the chip kept its state.
-  const PipelineStages stage_before_write = this->read_pipeline_stage(MICROPHONE_CHANNEL_1);
-  ESP_LOGD(TAG, "Channel 1 stage before the write: %u", stage_before_write);
+  // No configuration command comes before the version check. So an update can replace XMOS firmware that has a
+  // defect in a configuration command.
   if (!this->versions_match_() && this->firmware_bin_is_valid_()) {
     ESP_LOGW(TAG, "Expected XMOS version: %u.%u.%u; found: %u.%u.%u. Updating...", this->firmware_bin_version_major_,
              this->firmware_bin_version_minor_, this->firmware_bin_version_patch_, this->firmware_version_major_,
@@ -63,6 +62,9 @@ void VoiceKit::read_version_() {
     }
 #endif
     this->update_attempts_ = 0;
+    // The chip starts with stage AEC (1) on channel 1. Another value shows that the chip kept its state.
+    const PipelineStages stage_before_write = this->read_pipeline_stage(MICROPHONE_CHANNEL_1);
+    ESP_LOGD(TAG, "Channel 1 stage before the write: %u", stage_before_write);
     this->write_pipeline_stages();
     // After a reset the chip has the AGC defaults, and this component sends no AGC command. A chip that kept its
     // state can have the AGC values of the last ESP32 firmware run.
