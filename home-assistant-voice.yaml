@@ -1780,12 +1780,10 @@ voice_kit:
 # Sendspin related components are pinned to specific commits for reproducible builds
 external_components:
   - source:
-      type: git
-      url: https://github.com/esphome/home-assistant-voice-pe
-      ref: dev
+      type: local
+      path: esphome/components
     components:
       - voice_kit
-    refresh: 0s
   # Wake word audio (esphome/esphome#21885), live sessions and the double press start, until an ESPHome
   # release includes them
   - source:
