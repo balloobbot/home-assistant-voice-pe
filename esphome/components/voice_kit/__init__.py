@@ -38,6 +38,7 @@ PIPELINE_STAGES = {
     "IC": PipelineStages.PIPELINE_STAGE_IC,
     "NS": PipelineStages.PIPELINE_STAGE_NS,
     "AGC": PipelineStages.PIPELINE_STAGE_AGC,
+    "REF": PipelineStages.PIPELINE_STAGE_REF,
 }
 
 CONF_CHANNEL_0_STAGE = "channel_0_stage"

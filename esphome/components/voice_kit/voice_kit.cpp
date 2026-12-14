@@ -3,6 +3,7 @@
 #include "esphome/core/application.h"
 #include "esphome/core/component.h"
 #include "esphome/core/defines.h"
+#include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
 
 #include <cinttypes>
@@ -47,7 +48,8 @@ void VoiceKit::read_version_() {
   }
   this->version_read_tries_ = 0;
   // The chip starts with stage AEC (1) on channel 1. Another value shows that the chip kept its state.
-  ESP_LOGD(TAG, "Channel 1 stage before the write: %u", this->read_pipeline_stage(MICROPHONE_CHANNEL_1));
+  const PipelineStages stage_before_write = this->read_pipeline_stage(MICROPHONE_CHANNEL_1);
+  ESP_LOGD(TAG, "Channel 1 stage before the write: %u", stage_before_write);
   if (!this->versions_match_() && this->firmware_bin_is_valid_()) {
     ESP_LOGW(TAG, "Expected XMOS version: %u.%u.%u; found: %u.%u.%u. Updating...", this->firmware_bin_version_major_,
              this->firmware_bin_version_minor_, this->firmware_bin_version_patch_, this->firmware_version_major_,
@@ -62,6 +64,13 @@ void VoiceKit::read_version_() {
 #endif
     this->update_attempts_ = 0;
     this->write_pipeline_stages();
+    // After a reset the chip has the AGC defaults, and this component sends no AGC command. A chip that kept its
+    // state can have the AGC values of the last ESP32 firmware run.
+    if (stage_before_write != PIPELINE_STAGE_AEC) {
+      this->write_agc_defaults_();
+    }
+    this->agc_adapt_ = true;
+    this->agc_loss_control_ = false;
   }
 }
 
@@ -156,7 +165,252 @@ PipelineStages VoiceKit::read_pipeline_stage(MicrophoneChannels channel) {
   return static_cast<PipelineStages>(stage_resp[1]);
 }
 
+bool VoiceKit::firmware_has_agc_commands_() {
+  return this->firmware_version_major_ > 1 || (this->firmware_version_major_ == 1 && this->firmware_version_minor_ >= 4);
+}
+
+bool VoiceKit::agc_commands_available_() {
+  return this->dfu_update_status_ == UPDATE_OK && !this->is_failed() && this->firmware_has_agc_commands_();
+}
+
+bool VoiceKit::write_agc_value_(ConfCommands command, const uint8_t *value, uint8_t len) {
+  if (!this->agc_commands_available_()) {
+    return false;
+  }
+
+  uint8_t req[3 + sizeof(float)] = {CONFIGURATION_SERVICER_RESID, command, len};
+  memcpy(&req[3], value, len);
+
+  if (this->write(req, 3 + len) != i2c::ERROR_OK) {
+    ESP_LOGE(TAG, "Failed to write AGC command 0x%02X", command);
+    return false;
+  }
+  return true;
+}
+
+bool VoiceKit::read_agc_value_(ConfCommands command, uint8_t *value, uint8_t len) {
+  if (!this->agc_commands_available_()) {
+    return false;
+  }
+
+  const uint8_t req[] = {CONFIGURATION_SERVICER_RESID, static_cast<uint8_t>(command | CONFIGURATION_COMMAND_READ_BIT),
+                         static_cast<uint8_t>(len + 1)};
+  uint8_t resp[1 + sizeof(float)];
+
+  // The first AGC read after a reset of the chip starts the AGC reports. The chip has the value one frame later.
+  for (uint8_t attempt = 0; attempt < 2; attempt++) {
+    if (this->write(req, sizeof(req)) != i2c::ERROR_OK || this->read(resp, len + 1) != i2c::ERROR_OK) {
+      break;
+    }
+    if (resp[0] == CTRL_DONE) {
+      memcpy(value, &resp[1], len);
+      return true;
+    }
+    if (resp[0] != CTRL_SERVICER_RETRY) {
+      break;
+    }
+    delay(AGC_RETRY_DELAY_MS);
+  }
+  ESP_LOGE(TAG, "Failed to read AGC command 0x%02X", command);
+  return false;
+}
+
+void VoiceKit::write_agc_defaults_() {
+  if (!this->firmware_has_agc_commands_()) {
+    return;
+  }
+  ESP_LOGD(TAG, "The XMOS chip kept its state. Writing the AGC defaults");
+  this->write_agc_adapt(true);
+  this->write_agc_loss_control(false);
+  this->write_agc_max_gain(AGC_DEFAULT_MAX_GAIN);
+  this->write_agc_min_gain(AGC_DEFAULT_MIN_GAIN);
+}
+
+bool VoiceKit::write_agc_adapt(bool adapt) {
+  const uint8_t value = adapt;
+  if (!this->write_agc_value_(CONFIGURATION_SERVICER_RESID_AGC_ADAPT, &value, sizeof(value))) {
+    return false;
+  }
+  this->agc_adapt_ = adapt;
+  return true;
+}
+
+bool VoiceKit::write_agc_loss_control(bool loss_control) {
+  const uint8_t value = loss_control;
+  if (!this->write_agc_value_(CONFIGURATION_SERVICER_RESID_AGC_LOSS_CONTROL, &value, sizeof(value))) {
+    return false;
+  }
+  this->agc_loss_control_ = loss_control;
+  return true;
+}
+
+bool VoiceKit::write_agc_gain_(ConfCommands command, float gain) {
+  uint8_t value[sizeof(float)];
+  memcpy(value, &gain, sizeof(float));
+  return this->write_agc_value_(command, value, sizeof(value));
+}
+
+optional<bool> VoiceKit::read_agc_flag_(ConfCommands command) {
+  uint8_t value;
+  if (!this->read_agc_value_(command, &value, sizeof(value))) {
+    return {};
+  }
+  return value != 0;
+}
+
+optional<float> VoiceKit::read_agc_gain_(ConfCommands command) {
+  uint8_t value[sizeof(float)];
+  if (!this->read_agc_value_(command, value, sizeof(value))) {
+    return {};
+  }
+  float gain;
+  memcpy(&gain, value, sizeof(float));
+  return gain;
+}
+
+std::string VoiceKit::read_flash_status() {
+  if (!this->agc_commands_available_()) {
+    ESP_LOGW(TAG, "The flash status read needs XMOS firmware 1.4.0 and no update in progress");
+    return "Not available";
+  }
+
+  // Status byte, status register 1, status register 2, JEDEC ID
+  const uint8_t req[] = {CONFIGURATION_SERVICER_RESID,
+                         CONFIGURATION_SERVICER_RESID_FLASH_STATUS | CONFIGURATION_COMMAND_READ_BIT, 6};
+  uint8_t resp[6];
+
+  if (this->write(req, sizeof(req)) != i2c::ERROR_OK || this->read(resp, sizeof(resp)) != i2c::ERROR_OK ||
+      resp[0] != CTRL_DONE) {
+    ESP_LOGE(TAG, "Failed to read the XMOS flash status");
+    return "Read failed";
+  }
+
+  // The quad enable bit is bit 1 of status register 2. The XMOS chip cannot boot without it.
+  char result[64];
+  snprintf(result, sizeof(result), "SR1 0x%02X, SR2 0x%02X, QE %s, ID %02X %02X %02X", resp[1], resp[2],
+           (resp[2] & 0x02) ? "on" : "off", resp[3], resp[4], resp[5]);
+  ESP_LOGI(TAG, "XMOS flash status: %s", result);
+  return result;
+}
+
+bool VoiceKit::dfu_write_(DfuCommands command, const uint8_t *payload, uint8_t len) {
+  uint8_t req[3 + 2] = {DFU_CONTROLLER_SERVICER_RESID, command, len};
+  memcpy(&req[3], payload, len);
+  return this->write(req, 3 + len) == i2c::ERROR_OK;
+}
+
+bool VoiceKit::dfu_read_state_(uint8_t *state) {
+  const uint8_t req[] = {DFU_CONTROLLER_SERVICER_RESID,
+                         DFU_CONTROLLER_SERVICER_RESID_DFU_GETSTATE | DFU_COMMAND_READ_BIT, 2};
+  uint8_t resp[2];
+
+  if (this->write(req, sizeof(req)) != i2c::ERROR_OK || this->read(resp, sizeof(resp)) != i2c::ERROR_OK ||
+      resp[0] != CTRL_DONE) {
+    return false;
+  }
+  *state = resp[1];
+  return true;
+}
+
+bool VoiceKit::dfu_upload_head_(DfuIntAltSetting alt, uint8_t *data, uint16_t *len) {
+  const uint8_t alt_payload[] = {alt};
+  const uint8_t zero_payload[] = {0, 0};
+  // Status byte, 2 bytes of length, MAX_XFER bytes of data
+  const uint8_t req[] = {DFU_CONTROLLER_SERVICER_RESID,
+                         DFU_CONTROLLER_SERVICER_RESID_DFU_UPLOAD | DFU_COMMAND_READ_BIT, MAX_XFER + 3};
+  uint8_t resp[MAX_XFER + 3];
+  uint8_t state;
+
+  // Set alternate brings the DFU state machine to idle from each state. The transfer block is only a number in
+  // the RAM of the chip: it selects the block of the image that an upload gives.
+  if (!this->dfu_write_(DFU_CONTROLLER_SERVICER_RESID_DFU_SETALTERNATE, alt_payload, sizeof(alt_payload))) {
+    return false;
+  }
+  delay(DFU_REQUEST_INTERVAL_MS);
+  if (!this->dfu_write_(DFU_CONTROLLER_SERVICER_RESID_DFU_TRANSFERBLOCK, zero_payload, sizeof(zero_payload)) ||
+      this->write(req, sizeof(req)) != i2c::ERROR_OK || this->read(resp, sizeof(resp)) != i2c::ERROR_OK ||
+      resp[0] != CTRL_DONE) {
+    return false;
+  }
+  delay(DFU_REQUEST_INTERVAL_MS);
+  *len = encode_uint16(resp[2], resp[1]);
+  memcpy(data, &resp[3], MAX_XFER);
+
+  // A full block leaves the state machine in upload idle with the transfer block at 1. Abort is only valid there:
+  // in idle it gives the error state.
+  if (!this->dfu_read_state_(&state)) {
+    return false;
+  }
+  if (state == DFU_INT_DFU_UPLOAD_IDLE) {
+    if (!this->dfu_write_(DFU_CONTROLLER_SERVICER_RESID_DFU_ABORT, zero_payload, 1)) {
+      return false;
+    }
+    delay(DFU_REQUEST_INTERVAL_MS);
+  }
+  return this->dfu_write_(DFU_CONTROLLER_SERVICER_RESID_DFU_TRANSFERBLOCK, zero_payload, sizeof(zero_payload));
+}
+
+std::string VoiceKit::run_preflash_check() {
+  if (this->dfu_update_status_ != UPDATE_OK || this->is_failed() || !this->version_read_()) {
+    ESP_LOGW(TAG, "Pre-flash check: not possible during an update or without an answer from the XMOS chip");
+    return "Not available";
+  }
+
+  uint8_t factory[MAX_XFER];
+  uint8_t upgrade[MAX_XFER];
+  uint16_t factory_len = 0;
+  uint16_t upgrade_len = 0;
+  uint8_t state = 0xFF;
+  const uint8_t factory_alt[] = {DFU_INT_ALTERNATE_FACTORY};
+
+  bool ok = this->dfu_upload_head_(DFU_INT_ALTERNATE_FACTORY, factory, &factory_len) &&
+            this->dfu_upload_head_(DFU_INT_ALTERNATE_UPGRADE, upgrade, &upgrade_len);
+  // The chip starts with the factory alternate setting, and each update sets the upgrade setting first
+  ok = this->dfu_write_(DFU_CONTROLLER_SERVICER_RESID_DFU_SETALTERNATE, factory_alt, sizeof(factory_alt)) && ok;
+  delay(DFU_REQUEST_INTERVAL_MS);
+  ok = this->dfu_read_state_(&state) && ok;
+  if (!ok) {
+    ESP_LOGE(TAG, "Pre-flash check: I2C command failed (DFU state %u)", state);
+    return "FAIL: I2C command failed";
+  }
+
+  const bool factory_found = factory_len == MAX_XFER && memcmp(factory, XMOS_IMAGE_TAG, sizeof(XMOS_IMAGE_TAG)) == 0;
+  const bool upgrade_found = upgrade_len == MAX_XFER && memcmp(upgrade, XMOS_IMAGE_TAG, sizeof(XMOS_IMAGE_TAG)) == 0;
+  const bool factory_is_bin = factory_found && this->firmware_bin_length_ >= MAX_XFER &&
+                              memcmp(factory, this->firmware_bin_, MAX_XFER) == 0;
+  const bool upgrade_is_bin = upgrade_found && this->firmware_bin_length_ >= MAX_XFER &&
+                              memcmp(upgrade, this->firmware_bin_, MAX_XFER) == 0;
+
+  ESP_LOGI(TAG, "Pre-flash check: XMOS firmware %u.%u.%u, DFU state %u", this->firmware_version_major_,
+           this->firmware_version_minor_, this->firmware_version_patch_, state);
+  char head[format_hex_pretty_size(32)];
+  ESP_LOGI(TAG, "  Factory image: %u bytes read, head %s", factory_len, format_hex_pretty_to(head, factory, 32, ' '));
+  ESP_LOGI(TAG, "  Upgrade image: %u bytes read, head %s", upgrade_len, format_hex_pretty_to(head, upgrade, 32, ' '));
+  ESP_LOGI(TAG, "  Factory image found: %s. Same head as the image in this firmware: %s", YESNO(factory_found),
+           YESNO(factory_is_bin));
+  ESP_LOGI(TAG, "  Upgrade image found: %s. Same head as the image in this firmware: %s", YESNO(upgrade_found),
+           YESNO(upgrade_is_bin));
+
+  const bool pass = factory_found && state == DFU_INT_DFU_IDLE;
+  char result[96];
+  snprintf(result, sizeof(result), "%s: factory image %s, upgrade image %s, DFU state %u",
+           pass ? "PASS" : "FAIL", factory_found ? "found" : "NOT FOUND", upgrade_found ? "found" : "none", state);
+  if (pass) {
+    ESP_LOGI(TAG, "Pre-flash check: %s", result);
+  } else {
+    ESP_LOGE(TAG, "Pre-flash check: %s. Do not update the XMOS chip", result);
+  }
+  return result;
+}
+
 void VoiceKit::write_pipeline_stages() {
+  // Older XMOS firmware gives noise on a channel with the echo reference stage
+  if ((this->channel_0_stage_ == PIPELINE_STAGE_REF || this->channel_1_stage_ == PIPELINE_STAGE_REF) &&
+      !this->firmware_has_agc_commands_()) {
+    ESP_LOGE(TAG, "The echo reference stage needs XMOS firmware 1.4.0");
+    return;
+  }
+
   // Write channel 0 stage
   uint8_t stage_set[] = {CONFIGURATION_SERVICER_RESID, CONFIGURATION_SERVICER_RESID_CHANNEL_0_PIPELINE_STAGE, 1,
                                this->channel_0_stage_};
@@ -272,6 +526,9 @@ VoiceKitUpdaterStatus VoiceKit::dfu_update_send_block_() {
           this->failure_reason_ = LOG_STR("XMOS update: reboot command failed");
           return UPDATE_COMMUNICATION_ERROR;
         }
+        // The chip starts the new firmware with the AGC defaults
+        this->agc_adapt_ = true;
+        this->agc_loss_control_ = false;
         this->last_progress_ = millis();
         return UPDATE_VERIFY_NEW_VERSION;
 

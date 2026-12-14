@@ -14,6 +14,11 @@ substitutions:
   voice_assist_not_ready_phase_id: '10'
   # The voice assistant encountered an error
   voice_assist_error_phase_id: '11'
+  # The XMOS firmware that the device installs when the chip has another version.
+  # Select another image with "esphome -s <name> <value>".
+  xmos_firmware_url: https://github.com/esphome/voice-kit-xmos-firmware/releases/download/v1.3.1/ffva_v1.3.1_upgrade.bin
+  xmos_firmware_version: "1.3.1"
+  xmos_firmware_md5: 964635c5bf125529dab14a2472a15401
   # Change this to true in case you ahve a hidden SSID at home.
   hidden_ssid: "false"
   # Substitutions for audio files
@@ -289,6 +294,87 @@ switch:
     entity_category: config
     restore_mode: ALWAYS_OFF
     internal: true
+  # XMOS AGC controls. They need XMOS firmware 1.4.0. With older firmware, they do nothing.
+  # The device sends an AGC command only when a control changes. The XMOS chip starts with its defaults after a restart.
+  # When the ESP32 restarts and the XMOS chip does not, the device writes the defaults to the chip.
+  - platform: template
+    id: xmos_agc_adapt
+    name: AGC adapt
+    icon: "mdi:tune-vertical"
+    entity_category: config
+    restore_mode: DISABLED
+    lambda: return id(voice_kit_component).get_agc_adapt();
+    turn_on_action:
+      - lambda: id(voice_kit_component).write_agc_adapt(true);
+    turn_off_action:
+      - lambda: id(voice_kit_component).write_agc_adapt(false);
+  - platform: template
+    id: xmos_agc_loss_control
+    name: AGC loss control
+    icon: "mdi:volume-minus"
+    entity_category: config
+    restore_mode: DISABLED
+    lambda: return id(voice_kit_component).get_agc_loss_control();
+    turn_on_action:
+      - lambda: id(voice_kit_component).write_agc_loss_control(true);
+    turn_off_action:
+      - lambda: id(voice_kit_component).write_agc_loss_control(false);
+  # While on, the AGC gain sensor reads the gain from the XMOS chip
+  - platform: template
+    id: xmos_agc_gain_polling
+    name: AGC gain polling
+    icon: "mdi:refresh"
+    entity_category: config
+    optimistic: true
+    restore_mode: ALWAYS_OFF
+
+number:
+  # A number shows the last value that the device wrote. The AGC gain sensor shows the gain that the AGC uses.
+  - platform: template
+    id: xmos_agc_gain
+    name: AGC gain
+    icon: "mdi:volume-source"
+    entity_category: config
+    mode: box
+    min_value: 0
+    max_value: 1000
+    step: 1
+    initial_value: 500
+    set_action:
+      - lambda: |-
+          if (id(voice_kit_component).write_agc_gain(x)) {
+            id(xmos_agc_gain).publish_state(x);
+          }
+  - platform: template
+    id: xmos_agc_max_gain
+    name: AGC maximum gain
+    icon: "mdi:volume-plus"
+    entity_category: config
+    mode: box
+    min_value: 0
+    max_value: 1000
+    step: 1
+    initial_value: 1000
+    set_action:
+      - lambda: |-
+          if (id(voice_kit_component).write_agc_max_gain(x)) {
+            id(xmos_agc_max_gain).publish_state(x);
+          }
+  - platform: template
+    id: xmos_agc_min_gain
+    name: AGC minimum gain
+    icon: "mdi:volume-minus"
+    entity_category: config
+    mode: box
+    min_value: 0
+    max_value: 1000
+    step: 1
+    initial_value: 0
+    set_action:
+      - lambda: |-
+          if (id(voice_kit_component).write_agc_min_gain(x)) {
+            id(xmos_agc_min_gain).publish_state(x);
+          }
 
 binary_sensor:
   # Center Button. Used for many things (See on_multi_click)
@@ -1062,6 +1148,22 @@ sensor:
                   - script.execute:
                       id: control_hue
                       increase_hue: false
+  - platform: template
+    id: xmos_agc_gain_sensor
+    name: AGC gain
+    icon: "mdi:volume-source"
+    entity_category: diagnostic
+    accuracy_decimals: 1
+    update_interval: 10s
+    lambda: |-
+      if (!id(xmos_agc_gain_polling).state) {
+        return {};
+      }
+      auto gain = id(voice_kit_component).read_agc_gain();
+      if (!gain.has_value()) {
+        return {};
+      }
+      return *gain;
 
 event:
   # Event entity exposed to the user to automate on complex center button presses.
@@ -1773,9 +1875,9 @@ voice_kit:
   i2c_id: internal_i2c
   reset_pin: GPIO4
   firmware:
-    url: https://github.com/esphome/voice-kit-xmos-firmware/releases/download/v1.3.1/ffva_v1.3.1_upgrade.bin
-    version: "1.3.1"
-    md5: 964635c5bf125529dab14a2472a15401
+    url: ${xmos_firmware_url}
+    version: "${xmos_firmware_version}"
+    md5: ${xmos_firmware_md5}
 
 text_sensor:
   # Why the LED ring shows the red cross. Empty while the voice kit works.
@@ -1786,6 +1888,18 @@ text_sensor:
     entity_category: diagnostic
     update_interval: 60s
     lambda: return std::string(id(voice_kit_component).get_failure_reason());
+  - platform: template
+    id: xmos_preflash_check_result
+    name: XMOS pre-flash check
+    icon: "mdi:clipboard-check-outline"
+    entity_category: diagnostic
+    update_interval: never
+  - platform: template
+    id: xmos_flash_status_result
+    name: XMOS flash status
+    icon: "mdi:memory"
+    entity_category: diagnostic
+    update_interval: never
 
 # Sendspin related components are pinned to specific commits for reproducible builds
 external_components:
@@ -2072,6 +2186,23 @@ button:
     entity_category: config
     disabled_by_default: true
     icon: "mdi:restart"
+  # Reads the head of the factory image and of the upgrade image from the XMOS flash, without a write.
+  # Run it before an XMOS firmware update. The log shows the bytes.
+  - platform: template
+    id: xmos_preflash_check_button
+    name: XMOS pre-flash check
+    icon: "mdi:clipboard-check-outline"
+    entity_category: diagnostic
+    on_press:
+      - lambda: id(xmos_preflash_check_result).publish_state(id(voice_kit_component).run_preflash_check());
+  # Reads the status registers and the ID of the XMOS flash. Needs XMOS firmware 1.4.0.
+  - platform: template
+    id: xmos_flash_status_button
+    name: XMOS flash status
+    icon: "mdi:memory"
+    entity_category: diagnostic
+    on_press:
+      - lambda: id(xmos_flash_status_result).publish_state(id(voice_kit_component).read_flash_status());
 
 debug:
   update_interval: 5s

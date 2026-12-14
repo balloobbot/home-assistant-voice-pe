@@ -6,6 +6,9 @@
 #include "esphome/core/defines.h"
 #include "esphome/core/hal.h"
 #include "esphome/core/log.h"
+#include "esphome/core/optional.h"
+
+#include <string>
 
 namespace esphome {
 namespace voice_kit {
@@ -28,11 +31,21 @@ static const uint8_t DFU_MAX_ATTEMPTS = 3;
 static const uint8_t VERSION_READ_TRIES = 10;
 static const uint16_t VERSION_READ_INTERVAL_MS = 500;
 static const uint16_t MAX_XFER = 128;  // maximum number of bytes we can transfer per block
+// The DFU state machine of the chip goes to its error state when a request comes before it handled the last one
+static const uint8_t DFU_REQUEST_INTERVAL_MS = 10;
+// Each image in the XMOS flash starts with this tag
+static const uint8_t XMOS_IMAGE_TAG[] = {0x11, 0xAF, 0x7A, 0xC0};
+// The AGC of the chip handles a request with the next audio frame of 15 ms
+static const uint8_t AGC_RETRY_DELAY_MS = 20;
+static const float AGC_DEFAULT_MAX_GAIN = 1000.0f;
+static const float AGC_DEFAULT_MIN_GAIN = 0.0f;
 
 enum TransportProtocolReturnCode : uint8_t {
   CTRL_DONE = 0,
   CTRL_WAIT = 1,
   CTRL_INVALID = 3,
+  // The servicer of the chip does not have the value yet
+  CTRL_SERVICER_RETRY = 64,
 };
 
 enum VoiceKitUpdaterStatus : uint8_t {
@@ -52,6 +65,12 @@ enum ConfCommands : uint8_t {
   CONFIGURATION_SERVICER_RESID_VNR_VALUE = 0x00,
   CONFIGURATION_SERVICER_RESID_CHANNEL_0_PIPELINE_STAGE = 0x30,
   CONFIGURATION_SERVICER_RESID_CHANNEL_1_PIPELINE_STAGE = 0x40,
+  CONFIGURATION_SERVICER_RESID_AGC_ADAPT = 0x50,
+  CONFIGURATION_SERVICER_RESID_AGC_GAIN = 0x51,
+  CONFIGURATION_SERVICER_RESID_AGC_MAX_GAIN = 0x52,
+  CONFIGURATION_SERVICER_RESID_AGC_MIN_GAIN = 0x53,
+  CONFIGURATION_SERVICER_RESID_AGC_LOSS_CONTROL = 0x54,
+  CONFIGURATION_SERVICER_RESID_FLASH_STATUS = 0x60,
 };
 
 enum PipelineStages : uint8_t {
@@ -60,6 +79,7 @@ enum PipelineStages : uint8_t {
   PIPELINE_STAGE_IC = 2,
   PIPELINE_STAGE_NS = 3,
   PIPELINE_STAGE_AGC = 4,
+  PIPELINE_STAGE_REF = 5,  // Echo reference. Needs XMOS firmware 1.4.0.
 };
 
 enum MicrophoneChannels : uint8_t {
@@ -168,6 +188,32 @@ class VoiceKit : public Component, public i2c::I2CDevice {
   /// Why the component failed. Empty while the component works.
   const char *get_failure_reason() { return this->is_failed() ? LOG_STR_ARG(this->failure_reason_) : ""; }
 
+  // Reads the head of the factory image and of the upgrade image through the DFU upload command, and logs the
+  // result. The chip gives the factory image only when its image search at boot found it. An update then goes to
+  // the upgrade slot, not to the data partition. The check works with each XMOS firmware version. It sends only
+  // reads to the XMOS flash and leaves the DFU state machine of the chip idle.
+  std::string run_preflash_check();
+
+  // Reads status registers 1 and 2 and the JEDEC ID of the XMOS flash, and logs them. Needs XMOS firmware 1.4.0.
+  std::string read_flash_status();
+
+  // The AGC commands need XMOS firmware 1.4.0. With older firmware and during an update, the methods send nothing
+  // and report a failure. The XMOS firmware starts with adapt on, gain 500, maximum gain 1000, minimum gain 0 and
+  // loss control off.
+  bool write_agc_adapt(bool adapt);
+  bool write_agc_loss_control(bool loss_control);
+  bool write_agc_gain(float gain) { return this->write_agc_gain_(CONFIGURATION_SERVICER_RESID_AGC_GAIN, gain); }
+  bool write_agc_max_gain(float gain) { return this->write_agc_gain_(CONFIGURATION_SERVICER_RESID_AGC_MAX_GAIN, gain); }
+  bool write_agc_min_gain(float gain) { return this->write_agc_gain_(CONFIGURATION_SERVICER_RESID_AGC_MIN_GAIN, gain); }
+  optional<bool> read_agc_adapt() { return this->read_agc_flag_(CONFIGURATION_SERVICER_RESID_AGC_ADAPT); }
+  optional<bool> read_agc_loss_control() { return this->read_agc_flag_(CONFIGURATION_SERVICER_RESID_AGC_LOSS_CONTROL); }
+  optional<float> read_agc_gain() { return this->read_agc_gain_(CONFIGURATION_SERVICER_RESID_AGC_GAIN); }
+  optional<float> read_agc_max_gain() { return this->read_agc_gain_(CONFIGURATION_SERVICER_RESID_AGC_MAX_GAIN); }
+  optional<float> read_agc_min_gain() { return this->read_agc_gain_(CONFIGURATION_SERVICER_RESID_AGC_MIN_GAIN); }
+  // The last values that this component wrote, without a read from the XMOS chip
+  bool get_agc_adapt() { return this->agc_adapt_; }
+  bool get_agc_loss_control() { return this->agc_loss_control_; }
+
  protected:
 #ifdef USE_VOICE_KIT_STATE_CALLBACK
   CallbackManager<void(DFUAutomationState, float, VoiceKitUpdaterStatus)> state_callback_{};
@@ -177,6 +223,18 @@ class VoiceKit : public Component, public i2c::I2CDevice {
   bool firmware_bin_is_valid_() { return this->firmware_bin_ != nullptr && this->firmware_bin_length_; }
   bool version_read_();
   bool versions_match_();
+
+  bool firmware_has_agc_commands_();
+  bool agc_commands_available_();
+  void write_agc_defaults_();
+  bool dfu_write_(DfuCommands command, const uint8_t *payload, uint8_t len);
+  bool dfu_read_state_(uint8_t *state);
+  bool dfu_upload_head_(DfuIntAltSetting alt, uint8_t *data, uint16_t *len);
+  bool write_agc_value_(ConfCommands command, const uint8_t *value, uint8_t len);
+  bool read_agc_value_(ConfCommands command, uint8_t *value, uint8_t len);
+  bool write_agc_gain_(ConfCommands command, float gain);
+  optional<bool> read_agc_flag_(ConfCommands command);
+  optional<float> read_agc_gain_(ConfCommands command);
 
   bool dfu_get_status_();
   bool dfu_get_version_();
@@ -191,6 +249,9 @@ class VoiceKit : public Component, public i2c::I2CDevice {
 
   PipelineStages channel_0_stage_;
   PipelineStages channel_1_stage_;
+
+  bool agc_adapt_{true};
+  bool agc_loss_control_{false};
 
   GPIOPin *reset_pin_;
 
