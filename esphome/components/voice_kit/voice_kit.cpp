@@ -16,11 +16,11 @@ static const char *const TAG = "voice_kit";
 void VoiceKit::setup() {
   ESP_LOGCONFIG(TAG, "Setting up Voice Kit...");
 
-  // Reset device using the reset pin
+  // The echo canceller filter is in the RAM of the XMOS chip. Do not reset the chip here, so the filter stays
+  // when only the ESP32 restarts. read_version_() resets the chip when it does not answer.
   this->reset_pin_->setup();
-  this->reset_xmos_();
-  // Wait for XMOS to boot...
-  this->set_timeout(VERSION_READ_INTERVAL_MS, [this]() { this->read_version_(); });
+  this->reset_pin_->digital_write(false);
+  this->read_version_();
 }
 
 void VoiceKit::reset_xmos_() {
@@ -46,6 +46,8 @@ void VoiceKit::read_version_() {
     return;
   }
   this->version_read_tries_ = 0;
+  // The chip starts with stage AEC (1) on channel 1. Another value shows that the chip kept its state.
+  ESP_LOGD(TAG, "Channel 1 stage before the write: %u", this->read_pipeline_stage(MICROPHONE_CHANNEL_1));
   if (!this->versions_match_() && this->firmware_bin_is_valid_()) {
     ESP_LOGW(TAG, "Expected XMOS version: %u.%u.%u; found: %u.%u.%u. Updating...", this->firmware_bin_version_major_,
              this->firmware_bin_version_minor_, this->firmware_bin_version_patch_, this->firmware_version_major_,

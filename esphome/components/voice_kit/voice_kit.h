@@ -23,7 +23,8 @@ static const uint16_t DFU_TIMEOUT_MS = 1000;
 // The chip restarts 100 ms after the reboot command and then needs up to 3 s to boot
 static const uint16_t DFU_REBOOT_TIMEOUT_MS = 10000;
 static const uint8_t DFU_MAX_ATTEMPTS = 3;
-// The tries cover 5 s, which is longer than the boot of the chip
+// The tries cover 4.5 s, and the chip boots in less than 3 s. So the reset pulse does not come while the chip
+// boots after a power-on.
 static const uint8_t VERSION_READ_TRIES = 10;
 static const uint16_t VERSION_READ_INTERVAL_MS = 500;
 static const uint16_t MAX_XFER = 128;  // maximum number of bytes we can transfer per block
