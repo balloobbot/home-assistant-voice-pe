@@ -1777,6 +1777,16 @@ voice_kit:
     version: "1.3.1"
     md5: 964635c5bf125529dab14a2472a15401
 
+text_sensor:
+  # Why the LED ring shows the red cross. Empty while the voice kit works.
+  - platform: template
+    id: voice_kit_failure_reason
+    name: Voice kit failure
+    icon: "mdi:alert-circle-outline"
+    entity_category: diagnostic
+    update_interval: 60s
+    lambda: return std::string(id(voice_kit_component).get_failure_reason());
+
 # Sendspin related components are pinned to specific commits for reproducible builds
 external_components:
   - source:
