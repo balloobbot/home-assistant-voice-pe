@@ -1908,6 +1908,9 @@ voice_assistant:
   # The XMOS chip cancels the first second of speech that follows a silence about 10 dB worse than the rest.
   # Home Assistant gets noise, not the microphone, for that time, so the model does not hear its own voice.
   live_session_echo_guard: 1500ms
+  # A speech that is shorter ends the guard. The echo of its last audio is in the microphone for about 250 ms
+  # (buffers and speaker), plus 100 to 250 ms (room and echo canceller).
+  live_session_echo_guard_tail: 400ms
   use_wake_word: false
   noise_suppression_level: 0
   auto_gain: 0 dbfs
