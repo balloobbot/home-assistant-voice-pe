@@ -1683,24 +1683,6 @@ script:
                 then:
                   - micro_wake_word.disable_model: stop
 
-  # Script executed after each turn of a live session, to enable the stop word until the session ends.
-  # The first command can contain the word "stop": the stop word is off until that command is complete.
-  - id: activate_stop_word_for_live_session
-    mode: restart
-    then:
-      - if:
-          condition:
-            switch.is_off: timer_ringing
-          then:
-            - micro_wake_word.enable_model: stop
-            - wait_until:
-                lambda: return !id(va).is_live_session();
-            - if:
-                condition:
-                  switch.is_off: timer_ringing
-                then:
-                  - micro_wake_word.disable_model: stop
-
 i2s_audio:
   - id: i2s_output
     # i2s_output data pin is gpio10
@@ -2123,30 +2105,20 @@ voice_assistant:
           - script.execute: control_leds
           # Start a script that would potentially enable the stop word if the response is longer than a second
           - script.execute: activate_stop_word_once
-  # In a live session, Home Assistant sends this after each turn of the user
-  on_intent_start:
-    - if:
-        condition:
-          lambda: return id(va).is_live_session();
-        then:
-          - script.execute: activate_stop_word_for_live_session
   on_tts_start:
     - if:
         condition:
-          lambda: return id(va).is_live_session();
+          and:
+            # Home Assistant sends this after each response of a live session. A live session has no stop word:
+            # "stop" is a normal word in a conversation.
+            - lambda: return !id(va).is_live_session();
+            # The intent_progress trigger didn't start the TTS Reponse
+            - lambda: 'return id(voice_assistant_phase) != ${voice_assist_replying_phase_id};'
         then:
-          # Home Assistant sends this after each response of a live session
-          - script.execute: activate_stop_word_for_live_session
-        else:
-          - if:
-              condition:
-                # The intent_progress trigger didn't start the TTS Reponse
-                lambda: 'return id(voice_assistant_phase) != ${voice_assist_replying_phase_id};'
-              then:
-                - lambda: id(voice_assistant_phase) = ${voice_assist_replying_phase_id};
-                - script.execute: control_leds
-                # Start a script that would potentially enable the stop word if the response is longer than a second
-                - script.execute: activate_stop_word_once
+          - lambda: id(voice_assistant_phase) = ${voice_assist_replying_phase_id};
+          - script.execute: control_leds
+          # Start a script that would potentially enable the stop word if the response is longer than a second
+          - script.execute: activate_stop_word_once
   # When the voice assistant ends ...
   on_end:
     - wait_until:
