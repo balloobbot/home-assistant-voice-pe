@@ -1,0 +1,91 @@
+# Test build for a soak test of an XMOS firmware image. Not for normal use.
+# It is the factory build plus the xmos_soak component, which logs the state of the XMOS chip and the
+# level of both microphone channels, and plus API actions that a test script calls.
+packages:
+  home-assistant-voice: !include home-assistant-voice.factory.yaml
+
+substitutions:
+  xmos_firmware_url: http://127.0.0.1:8484/voice-pe-xmos/ffva_v1.4.0_libvoice_9d29f28_upgrade.bin
+  xmos_firmware_version: "1.4.0"
+  xmos_firmware_md5: 4471efd0370f5516551fb734d80b4bad
+
+voice_kit:
+  firmware:
+    url: ${xmos_firmware_url}
+    version: ${xmos_firmware_version}
+    md5: ${xmos_firmware_md5}
+
+external_components:
+  - source:
+      type: local
+      path: esphome/components
+    components:
+      - xmos_soak
+
+xmos_soak:
+  id: xmos_soak_id
+  voice_kit_id: voice_kit_component
+  microphone: i2s_mics
+
+api:
+  actions:
+    - action: xmos_stages
+      variables:
+        channel_0: int
+        channel_1: int
+      then:
+        - lambda: id(xmos_soak_id).set_stages(channel_0, channel_1);
+    - action: xmos_agc
+      variables:
+        mode: int
+        reset: bool
+      then:
+        - lambda: id(xmos_soak_id).write_agc(mode, reset);
+    - action: xmos_ref_gain
+      variables:
+        gain: float
+      then:
+        - lambda: id(xmos_soak_id).write_ref_gain(gain);
+    - action: xmos_write_u8
+      variables:
+        command: int
+        value: int
+      then:
+        - lambda: id(xmos_soak_id).write_u8(command, value);
+    - action: xmos_write_float
+      variables:
+        command: int
+        value: float
+      then:
+        - lambda: id(xmos_soak_id).write_float(command, value);
+    - action: xmos_gain_then_reset
+      variables:
+        gain: float
+      then:
+        - lambda: |-
+            id(xmos_soak_id).write_float(0x55, gain);
+            id(xmos_soak_id).write_agc(1, true);
+    - action: xmos_poll_interval
+      variables:
+        milliseconds: int
+      then:
+        - lambda: id(xmos_soak_id).set_poll_interval(milliseconds);
+    - action: xmos_poll_pause
+      variables:
+        paused: bool
+      then:
+        - lambda: id(xmos_soak_id).set_paused(paused);
+    - action: xmos_status
+      then:
+        - lambda: id(xmos_soak_id).log_status();
+    - action: xmos_force_update
+      then:
+        - lambda: id(xmos_soak_id).force_update();
+    - action: soak_mark
+      variables:
+        label: string
+      then:
+        - lambda: id(xmos_soak_id).mark(label);
+    - action: soak_restart
+      then:
+        - lambda: App.safe_reboot();
