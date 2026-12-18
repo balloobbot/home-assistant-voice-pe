@@ -41,6 +41,9 @@ void XmosSoak::on_audio_(const microphone::AudioCapture &capture) {
     return;
   const uint8_t *data = capture.data.data();
   const size_t frames = capture.data.size() / (channels * bytes);
+  const int socket = this->capture_socket_.load(std::memory_order_acquire);
+  if (socket >= 0 && channels == 2 && bytes == 4)
+    this->send_capture_(socket, data, frames);
   for (size_t frame = 0; frame < frames; frame++) {
     for (uint8_t channel = 0; channel < 2 && channel < channels; channel++) {
       const uint8_t *p = data + (frame * channels + channel) * bytes;
@@ -68,6 +71,55 @@ void XmosSoak::on_audio_(const microphone::AudioCapture &capture) {
       this->blocks_written_.store(index + 1, std::memory_order_release);
     }
   }
+}
+
+void XmosSoak::send_capture_(int socket, const uint8_t *data, size_t frames) {
+  while (frames > 0) {
+    const size_t count = frames < CAPTURE_FRAMES ? frames : CAPTURE_FRAMES;
+    const uint32_t now = millis();
+    memcpy(this->capture_packet_, &this->capture_frame_, 4);
+    memcpy(this->capture_packet_ + 4, &now, 4);
+    memcpy(this->capture_packet_ + 8, data, count * 8);
+    // The network stack refuses a packet when its buffers are full. The I2S driver holds the next audio
+    // for longer than these retries take.
+    int tries = 0;
+    while (::sendto(socket, this->capture_packet_, 8 + count * 8, MSG_DONTWAIT,
+                    reinterpret_cast<struct sockaddr *>(&this->capture_address_), sizeof(this->capture_address_)) < 0) {
+      if (++tries > 15) {
+        this->capture_errors_.fetch_add(1, std::memory_order_relaxed);
+        break;
+      }
+      vTaskDelay(pdMS_TO_TICKS(2));
+    }
+    this->capture_frame_ += count;
+    data += count * 8;
+    frames -= count;
+  }
+}
+
+void XmosSoak::set_capture(const std::string &host, uint16_t port) {
+  const int old = this->capture_socket_.exchange(-1, std::memory_order_acq_rel);
+  if (old >= 0) {
+    // The microphone task can still be in a send
+    delay(50);
+    ::close(old);
+    ESP_LOGI(TAG, "Capture stopped: %" PRIu32 " frames, %" PRIu32 " send errors, t=%" PRIu32, this->capture_frame_,
+             this->capture_errors_.load(std::memory_order_relaxed), millis());
+  }
+  if (port == 0)
+    return;
+  const int socket = ::socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+  if (socket < 0) {
+    ESP_LOGW(TAG, "E capture: no socket");
+    return;
+  }
+  this->capture_address_.sin_family = AF_INET;
+  this->capture_address_.sin_port = htons(port);
+  this->capture_address_.sin_addr.s_addr = inet_addr(host.c_str());
+  this->capture_frame_ = 0;
+  this->capture_errors_.store(0, std::memory_order_relaxed);
+  this->capture_socket_.store(socket, std::memory_order_release);
+  ESP_LOGI(TAG, "Capture started to %s:%u, t=%" PRIu32, host.c_str(), port, millis());
 }
 
 void XmosSoak::log_levels_() {

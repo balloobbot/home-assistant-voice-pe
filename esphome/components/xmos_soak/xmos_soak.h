@@ -5,6 +5,7 @@
 #include "esphome/core/component.h"
 
 #include <atomic>
+#include <lwip/sockets.h>
 #include <string>
 
 namespace esphome::xmos_soak {
@@ -40,12 +41,15 @@ class XmosSoak : public Component {
   void write_float(uint8_t command, float value);
   void force_update();
   void mark(const std::string &text);
+  // Sends the frames of both channels as they come from the chip to a UDP port. Port 0 stops it.
+  void set_capture(const std::string &host, uint16_t port);
   void log_status();
 
  protected:
   bool read_(uint8_t resource, uint8_t command, uint8_t *payload, uint8_t len, bool quiet = false);
   bool write_(uint8_t command, const uint8_t *payload, uint8_t len);
   void on_audio_(const microphone::AudioCapture &capture);
+  void send_capture_(int socket, const uint8_t *data, size_t frames);
   void log_levels_();
   void log_agc_();
 
@@ -68,6 +72,14 @@ class XmosSoak : public Component {
   int64_t sum_[2]{0, 0};
   int32_t peak_[2]{0, 0};
   uint32_t frames_{0};
+
+  // Capture: a packet is the index of its first frame, millis(), then frames of 2 x 32 bits
+  static const size_t CAPTURE_FRAMES = 174;
+  std::atomic<int> capture_socket_{-1};
+  std::atomic<uint32_t> capture_errors_{0};
+  struct sockaddr_in capture_address_ {};
+  uint32_t capture_frame_{0};
+  uint8_t capture_packet_[8 + CAPTURE_FRAMES * 8];
 
   // Read by the main loop
   uint32_t blocks_read_{0};

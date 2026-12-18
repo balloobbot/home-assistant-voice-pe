@@ -86,6 +86,26 @@ api:
         label: string
       then:
         - lambda: id(xmos_soak_id).mark(label);
+    - action: xmos_capture
+      variables:
+        host: string
+        port: int
+      then:
+        - lambda: id(xmos_soak_id).set_capture(host, port);
+    # Off: no wake word detection, so the unit stays silent. The microphone keeps running for the capture.
+    - action: soak_wake_word
+      variables:
+        enable: bool
+      then:
+        - if:
+            condition:
+              lambda: return enable;
+            then:
+              - micro_wake_word.start:
+            else:
+              - micro_wake_word.stop:
+              - delay: 500ms
+              - microphone.capture: i2s_mics
     - action: soak_restart
       then:
         - lambda: App.safe_reboot();
