@@ -55,7 +55,8 @@ logger:
     level: DEBUG
     then:
       - lambda: |-
-          if (strcmp(tag, "voice_kit") == 0 && id(boot_log).size() < 8000) {
+          // Only the start: the text is in the internal heap, and voice_kit logs a line at each change of the volume
+          if (strcmp(tag, "voice_kit") == 0 && millis() < 60000 && id(boot_log).size() < 8000) {
             char head[16];
             snprintf(head, sizeof(head), "%u ", (unsigned) millis());
             id(boot_log) += head;
