@@ -1,0 +1,191 @@
+# Test build of the full set: dev + #684 + #686 + #682 + #689 + #688 + the YAML change, with one XMOS image.
+# Not for normal use. It is the factory build plus the xmos_soak component, which logs the state of the
+# XMOS chip and the level of both microphone channels, and plus API actions that a test script calls.
+packages:
+  home-assistant-voice: !include home-assistant-voice.factory.yaml
+
+substitutions:
+  xmos_firmware_url: http://127.0.0.1:8484/voice-pe-xmos/ffva_v1.4.93_full_upgrade.bin
+  xmos_firmware_version: "1.4.93"
+  xmos_firmware_md5: "00000000000000000000000000000000"
+
+voice_kit:
+  aec_reference_mono: !lambda "return id(soak_mono) < 0 ? !id(jack_plugged).state : id(soak_mono) == 1;"
+  firmware:
+    url: ${xmos_firmware_url}
+    version: ${xmos_firmware_version}
+    md5: ${xmos_firmware_md5}
+
+external_components:
+  - source:
+      type: local
+      path: esphome/components
+    components:
+      - speaker_dsp
+      - voice_kit
+      - xmos_soak
+
+globals:
+  - id: soak_limiter
+    type: bool
+    initial_value: "true"
+  - id: soak_equalizer
+    type: bool
+    initial_value: "false"
+  - id: soak_mono
+    type: int
+    initial_value: "-1"
+  - id: boot_log
+    type: std::string
+
+speaker:
+  - id: !extend dsp_speaker
+    limiter:
+      enabled: !lambda return id(soak_limiter);
+    equalizer:
+      enabled: !lambda return id(soak_equalizer);
+      filters:
+        - frequency: 5700Hz
+          gain: -12dB
+          q: 2
+
+logger:
+  on_message:
+    level: DEBUG
+    then:
+      - lambda: |-
+          if (strcmp(tag, "voice_kit") == 0 && id(boot_log).size() < 8000) {
+            char head[16];
+            snprintf(head, sizeof(head), "%u ", (unsigned) millis());
+            id(boot_log) += head;
+            id(boot_log) += message;
+            id(boot_log) += "\n";
+          }
+
+xmos_soak:
+  id: xmos_soak_id
+  voice_kit_id: voice_kit_component
+  microphone: i2s_mics
+
+api:
+  actions:
+    - action: xmos_stages
+      variables:
+        channel_0: int
+        channel_1: int
+      then:
+        - lambda: id(xmos_soak_id).set_stages(channel_0, channel_1);
+    - action: xmos_agc
+      variables:
+        mode: int
+        reset: bool
+      then:
+        - lambda: id(xmos_soak_id).write_agc(mode, reset);
+    - action: xmos_ref_gain
+      variables:
+        gain: float
+      then:
+        - lambda: id(xmos_soak_id).write_ref_gain(gain);
+    - action: xmos_write_u8
+      variables:
+        command: int
+        value: int
+      then:
+        - lambda: id(xmos_soak_id).write_u8(command, value);
+    - action: xmos_write_float
+      variables:
+        command: int
+        value: float
+      then:
+        - lambda: id(xmos_soak_id).write_float(command, value);
+    - action: xmos_gain_then_reset
+      variables:
+        gain: float
+      then:
+        - lambda: |-
+            id(xmos_soak_id).write_float(0x55, gain);
+            id(xmos_soak_id).write_agc(1, true);
+    - action: xmos_poll_interval
+      variables:
+        milliseconds: int
+      then:
+        - lambda: id(xmos_soak_id).set_poll_interval(milliseconds);
+    - action: xmos_poll_pause
+      variables:
+        paused: bool
+      then:
+        - lambda: id(xmos_soak_id).set_paused(paused);
+    - action: xmos_status
+      then:
+        - lambda: id(xmos_soak_id).log_status();
+    - action: xmos_force_update
+      then:
+        - lambda: id(xmos_soak_id).force_update();
+    - action: soak_mark
+      variables:
+        label: string
+      then:
+        - lambda: id(xmos_soak_id).mark(label);
+    - action: xmos_capture
+      variables:
+        host: string
+        port: int
+      then:
+        - lambda: id(xmos_soak_id).set_capture(host, port);
+    # Off: no wake word detection, so the unit stays silent. The microphone keeps running for the capture.
+    - action: soak_wake_word
+      variables:
+        enable: bool
+      then:
+        - if:
+            condition:
+              lambda: return enable;
+            then:
+              - micro_wake_word.start:
+            else:
+              - micro_wake_word.stop:
+              - delay: 500ms
+              - microphone.capture: i2s_mics
+    # The speaker DSP. The product build has the limiter on and no equalizer.
+    - action: soak_dsp
+      variables:
+        limiter: bool
+        equalizer: bool
+      then:
+        - lambda: |-
+            id(soak_limiter) = limiter;
+            id(soak_equalizer) = equalizer;
+    # Reference channels of the echo canceller: -1 as the product build (one, two with the 3.5 mm output), 0 two, 1 one
+    - action: soak_mono
+      variables:
+        mode: int
+      then:
+        - lambda: id(soak_mono) = mode;
+    # The voice_kit lines of the start. The start is over before a log client connects.
+    - action: boot_log
+      then:
+        - lambda: |-
+            const std::string &text = id(boot_log);
+            size_t start = 0;
+            while (start < text.size()) {
+              size_t end = text.find('\n', start);
+              if (end == std::string::npos) end = text.size();
+              ESP_LOGI("bootlog", "%s", text.substr(start, end - start).c_str());
+              start = end + 1;
+            }
+            ESP_LOGI("bootlog", "END");
+    # Off: the internal speaker is silent. The DAC and the reference of the XMOS chip keep running.
+    - action: soak_amp
+      variables:
+        enable: bool
+      then:
+        - if:
+            condition:
+              lambda: return enable;
+            then:
+              - switch.turn_on: internal_speaker_amp
+            else:
+              - switch.turn_off: internal_speaker_amp
+    - action: soak_restart
+      then:
+        - lambda: App.safe_reboot();

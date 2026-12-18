@@ -1609,10 +1609,20 @@ speaker:
     buffer_duration: 100ms
     audio_dac: aic3204_dac
 
+  # Keeps the output below the level where the DAC clips at the current volume
+  - platform: speaker_dsp
+    id: dsp_speaker
+    output_speaker: i2s_audio_speaker
+    bits_per_sample: 32
+    num_channels: 2
+    sample_rate: 48000
+    limiter:
+      audio_dac: aic3204_dac
+
   # Virtual speakers to combine the announcement and media streams together into one output
   - platform: mixer
     id: mixing_speaker
-    output_speaker: i2s_audio_speaker
+    output_speaker: dsp_speaker
     num_channels: 2
     task_stack_in_psram: true
     source_speakers:
@@ -1740,6 +1750,9 @@ voice_kit:
   id: voice_kit_component
   i2c_id: internal_i2c
   reset_pin: GPIO4
+  audio_dac: aic3204_dac
+  # The internal speaker is mono. A speaker on the 3.5 mm output can be stereo.
+  aec_reference_mono: !lambda return !id(jack_plugged).state;
   firmware:
     url: https://github.com/esphome/voice-kit-xmos-firmware/releases/download/v1.3.1/ffva_v1.3.1_upgrade.bin
     version: "1.3.1"
