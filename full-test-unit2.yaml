@@ -1,0 +1,14 @@
+# The test build of the full set for the second test unit: a prototype with 8 MB of flash that is not in
+# Home Assistant. It takes the WiFi from secrets.yaml.
+packages:
+  full-test: !include full-test.yaml
+
+esphome:
+  name: ha-voice-8mb
+
+esp32:
+  flash_size: 8MB
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
