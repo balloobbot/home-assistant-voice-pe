@@ -5,9 +5,10 @@ packages:
   home-assistant-voice: !include home-assistant-voice.factory.yaml
 
 substitutions:
-  xmos_firmware_url: http://127.0.0.1:8484/voice-pe-xmos/ffva_v1.4.93_full_upgrade.bin
+  # Test image: firmware #24 (lib_voice) + dev 1.4.2 + #27 (one reference channel). Branch full-test of the fork.
+  xmos_firmware_url: https://github.com/balloobbot/voice-kit-xmos-firmware/releases/download/v1.4.93-test.1/ffva_v1.4.93_upgrade.bin
   xmos_firmware_version: "1.4.93"
-  xmos_firmware_md5: "00000000000000000000000000000000"
+  xmos_firmware_md5: 3313c69df041f1ceb32559251e12efa9
 
 voice_kit:
   aec_reference_mono: !lambda "return id(soak_mono) < 0 ? !id(jack_plugged).state : id(soak_mono) == 1;"
