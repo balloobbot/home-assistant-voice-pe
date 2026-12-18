@@ -21,6 +21,39 @@ external_components:
       path: esphome/components
     components:
       - xmos_soak
+  # The speaker DSP under test (branch speaker-dsp)
+  - source:
+      type: local
+      path: ../home-assistant-voice-pe-speaker-dsp/esphome/components
+    components:
+      - speaker_dsp
+
+globals:
+  - id: soak_limiter
+    type: bool
+    initial_value: "false"
+  - id: soak_equalizer
+    type: bool
+    initial_value: "false"
+
+speaker:
+  - platform: speaker_dsp
+    id: dsp_speaker
+    output_speaker: i2s_audio_speaker
+    bits_per_sample: 32
+    num_channels: 2
+    sample_rate: 48000
+    limiter:
+      audio_dac: aic3204_dac
+      enabled: !lambda return id(soak_limiter);
+    equalizer:
+      enabled: !lambda return id(soak_equalizer);
+      filters:
+        - frequency: 5700Hz
+          gain: -12dB
+          q: 2
+  - id: !extend mixing_speaker
+    output_speaker: dsp_speaker
 
 xmos_soak:
   id: xmos_soak_id
@@ -106,6 +139,27 @@ api:
               - micro_wake_word.stop:
               - delay: 500ms
               - microphone.capture: i2s_mics
+    # The speaker DSP: both parts start off
+    - action: soak_dsp
+      variables:
+        limiter: bool
+        equalizer: bool
+      then:
+        - lambda: |-
+            id(soak_limiter) = limiter;
+            id(soak_equalizer) = equalizer;
+    # Off: the internal speaker is silent. The DAC and the reference of the XMOS chip keep running.
+    - action: soak_amp
+      variables:
+        enable: bool
+      then:
+        - if:
+            condition:
+              lambda: return enable;
+            then:
+              - switch.turn_on: internal_speaker_amp
+            else:
+              - switch.turn_off: internal_speaker_amp
     - action: soak_restart
       then:
         - lambda: App.safe_reboot();
