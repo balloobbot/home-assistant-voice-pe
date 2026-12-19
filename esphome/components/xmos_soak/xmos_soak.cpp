@@ -29,6 +29,8 @@ static const uint8_t CONF_AGC_LOSS_CONTROL = 0x56;
 static const uint8_t CONF_IC_FAST_RATIO = 0x57;
 static const uint8_t CONF_AGC_UPPER = 0x58;
 static const uint8_t CONF_IC_RESETS = 0x5A;
+static const uint8_t CONF_MIC_CLEANER = 0x5B;
+static const uint8_t CONF_MIC_CLEANER_TICKS = 0x5E;
 static const uint8_t CONF_FLASH_STATUS = 0x60;
 
 void XmosSoak::setup() {
@@ -209,7 +211,7 @@ void XmosSoak::log_agc_() {
   memcpy(&limiter, agc + 8, 4);
   memcpy(&held, agc + 12, 4);
   // Commands that only some images have
-  char extra[120] = "";
+  char extra[160] = "";
   int pos = 0;
   float floor;
   uint8_t flag;
@@ -223,8 +225,13 @@ void XmosSoak::log_agc_() {
   if (this->has_ic_test_ && this->read_(RESID_CONF, CONF_IC_FAST_RATIO, reinterpret_cast<uint8_t *>(&ic_fast), 4) &&
       this->read_(RESID_CONF, CONF_IC_RESETS, reinterpret_cast<uint8_t *>(&ic_resets), 4) &&
       this->read_(RESID_CONF, CONF_AGC_UPPER, reinterpret_cast<uint8_t *>(&agc_upper), 4))
-    snprintf(extra + pos, sizeof(extra) - pos, " ic_fast=%.2f ic_resets=%" PRIu32 " agc_upper=%.2f", ic_fast, ic_resets,
-             agc_upper);
+    pos += snprintf(extra + pos, sizeof(extra) - pos, " ic_fast=%.2f ic_resets=%" PRIu32 " agc_upper=%.2f", ic_fast,
+                    ic_resets, agc_upper);
+  // The longest run time of the two microphone canceller since the last poll, in microseconds
+  uint32_t cleaner_ticks;
+  if (this->has_mic_cleaner_ && this->read_(RESID_CONF, CONF_MIC_CLEANER, &flag, 1) &&
+      this->read_(RESID_CONF, CONF_MIC_CLEANER_TICKS, reinterpret_cast<uint8_t *>(&cleaner_ticks), 4))
+    snprintf(extra + pos, sizeof(extra) - pos, " cleaner=%u cleaner_us=%" PRIu32, flag, cleaner_ticks / 100);
   ESP_LOGD(TAG, "P t=%" PRIu32 " mode=%u gain=%.1f limiter=%.4f held=%" PRIu32 " vnr=%u%s", millis(), agc[0], gain,
            limiter, held, vnr, extra);
 }
@@ -248,6 +255,7 @@ void XmosSoak::log_status() {
   this->has_gain_controls_ = this->read_(RESID_CONF, CONF_AGC_MIN_GAIN, probe, 4, true);
   this->has_loss_control_ = this->read_(RESID_CONF, CONF_AGC_LOSS_CONTROL, probe, 1, true);
   this->has_ic_test_ = this->read_(RESID_CONF, CONF_IC_RESETS, probe, 4, true);
+  this->has_mic_cleaner_ = this->read_(RESID_CONF, CONF_MIC_CLEANER, probe, 1, true);
   ESP_LOGI(TAG,
            "S t=%" PRIu32 " version=%u.%u.%u%s dfu_state=%u stage0=%u stage1=%u ref_gain=%.4f ref_channels=%u flash_ok=%u sr1=0x%02X "
            "sr2=0x%02X jedec=%02X%02X%02X gain_controls=%u loss_control=%u failed=%u i2c_errors=%" PRIu32 " status_errors=%" PRIu32

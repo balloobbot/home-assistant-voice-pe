@@ -66,6 +66,7 @@ class XmosSoak : public Component {
   bool has_gain_controls_{false};
   bool has_loss_control_{false};
   bool has_ic_test_{false};
+  bool has_mic_cleaner_{false};
 
   // Written by the microphone task
   Block ring_[RING_SIZE];
