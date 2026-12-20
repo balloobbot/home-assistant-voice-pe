@@ -1,0 +1,49 @@
+# Test build for the volume range, for the second test unit: the test build of the full set plus actions that
+# change the volume range and the gain before the limiter while the unit runs. At its start it has the product
+# range (0.40 to 0.85) and no gain, so it then acts as full-test-unit2.yaml.
+packages:
+  unit2: !include full-test-unit2.yaml
+
+api:
+  actions:
+    # The DAC volume for media player volume 0 and 1. The product build has 0.40 and 0.85.
+    - action: soak_volume_range
+      variables:
+        volume_min: float
+        volume_max: float
+      then:
+        - lambda: |-
+            id(external_media_player).set_volume_min(volume_min);
+            id(external_media_player).set_volume_max(volume_max);
+            // The media player sends the DAC volume only in a volume call
+            id(external_media_player).make_call().set_volume(id(external_media_player).volume).perform();
+            ESP_LOGI("maxvol", "R min=%.4f max=%.4f volume=%.4f dac=%.4f", volume_min, volume_max,
+                     id(external_media_player).volume, id(aic3204_dac).volume());
+    # Gain in dB before the limiter, 0 to 24. It acts on all sound of the unit.
+    - action: soak_pregain
+      variables:
+        decibel: float
+      then:
+        - lambda: |-
+            id(dsp_speaker).set_pregain(decibel);
+            ESP_LOGI("maxvol", "G pregain=%.2f", decibel);
+
+interval:
+  # One line for each half second in which the limiter lowered the sound: its lowest gain and its ceiling in dB
+  - interval: 500ms
+    then:
+      - lambda: |-
+          const int32_t gain = id(dsp_speaker).take_limiter_gain_min();
+          if (gain < (1 << 30)) {
+            ESP_LOGI("maxvol", "L gain=%.2f ceiling=%.2f dac=%.4f", 20.0f * log10f(gain / 1073741824.0f),
+                     20.0f * log10f(id(dsp_speaker).limiter_ceiling() / 8388608.0f), id(aic3204_dac).volume());
+          }
+
+sensor:
+  # The ESP32 is the only part of the unit with a temperature sensor. It is not the amplifier.
+  - platform: internal_temperature
+    id: soak_chip_temperature
+    internal: true
+    update_interval: 10s
+    on_value:
+      - lambda: ESP_LOGI("maxvol", "T chip=%.1f", x);

@@ -97,7 +97,10 @@ size_t DspSpeaker::play(const uint8_t *data, size_t length, TickType_t ticks_to_
   const uint8_t channels = this->audio_stream_info_.get_channels();
   const uint8_t bytes_per_sample = this->audio_stream_info_.get_bits_per_sample() / 8;
   const bool equalize = this->equalize_ && this->audio_stream_info_.get_sample_rate() == this->equalizer_sample_rate_;
-  const int32_t ceiling = this->ceiling_;
+  const int32_t pregain = this->pregain_;
+  // The limiter gives the same output for a gain before it as for a ceiling that is lower by that gain and the
+  // gain after it. The second form needs no room above full scale.
+  const int32_t ceiling = (int32_t) (((int64_t) this->ceiling_ * PREGAIN_ONE) / pregain);
 
   const uint32_t now = millis();
   if (now - this->last_play_ms_ >= NEW_SOUND_MS) {
@@ -111,7 +114,7 @@ size_t DspSpeaker::play(const uint8_t *data, size_t length, TickType_t ticks_to_
   }
 
   const bool supported = channels >= 1 && channels <= MAX_CHANNELS && (bytes_per_sample == 2 || bytes_per_sample == 4);
-  if (!supported || (!equalize && ceiling >= FULL_SCALE && this->dsp_.is_idle())) {
+  if (!supported || (!equalize && pregain == PREGAIN_ONE && ceiling >= FULL_SCALE && this->dsp_.is_idle())) {
     return this->output_speaker_->play(data, length, ticks_to_wait);
   }
 
@@ -120,14 +123,18 @@ size_t DspSpeaker::play(const uint8_t *data, size_t length, TickType_t ticks_to_
   while (length - done >= frame_bytes) {
     const size_t frames = std::min((length - done) / frame_bytes, CHUNK_FRAMES);
     const DspState before = this->dsp_.state();
-    this->process_(data + done, frames, channels, bytes_per_sample, equalize, ceiling);
+    this->process_(data + done, frames, channels, bytes_per_sample, equalize, ceiling, pregain);
+    const int32_t gain = this->dsp_.state().gain;
+    if (gain < this->limiter_gain_min_.load(std::memory_order_relaxed)) {
+      this->limiter_gain_min_ = gain;
+    }
     const size_t written =
         this->output_speaker_->play(this->buffer_, frames * frame_bytes, ticks_to_wait) / frame_bytes;
     if (written < frames) {
       // The filters and the limiter must see each frame one time: go back, then do only the frames that were taken
       this->dsp_.set_state(before);
       if (written > 0) {
-        this->process_(data + done, written, channels, bytes_per_sample, equalize, ceiling);
+        this->process_(data + done, written, channels, bytes_per_sample, equalize, ceiling, pregain);
       }
       done += written * frame_bytes;
       break;
@@ -138,13 +145,25 @@ size_t DspSpeaker::play(const uint8_t *data, size_t length, TickType_t ticks_to_
   return done;
 }
 
+void DspSpeaker::set_pregain(float decibel) {
+  this->pregain_ = (int32_t) lroundf(PREGAIN_ONE * powf(10.0f, clamp(decibel, 0.0f, 24.0f) / 20.0f));
+}
+
 void DspSpeaker::process_(const uint8_t *data, size_t frames, uint8_t channels, uint8_t bytes_per_sample, bool equalize,
-                          int32_t ceiling) {
+                          int32_t ceiling, int32_t pregain) {
   memcpy(this->buffer_, data, frames * channels * bytes_per_sample);
   if (bytes_per_sample == 2) {
-    this->dsp_.process(reinterpret_cast<int16_t *>(this->buffer_), frames, channels, equalize, ceiling);
+    auto *samples = reinterpret_cast<int16_t *>(this->buffer_);
+    this->dsp_.process(samples, frames, channels, equalize, ceiling);
+    if (pregain != PREGAIN_ONE) {
+      Dsp::apply_gain(samples, frames * channels, pregain);
+    }
   } else {
-    this->dsp_.process(reinterpret_cast<int32_t *>(this->buffer_), frames, channels, equalize, ceiling);
+    auto *samples = reinterpret_cast<int32_t *>(this->buffer_);
+    this->dsp_.process(samples, frames, channels, equalize, ceiling);
+    if (pregain != PREGAIN_ONE) {
+      Dsp::apply_gain(samples, frames * channels, pregain);
+    }
   }
 }
 

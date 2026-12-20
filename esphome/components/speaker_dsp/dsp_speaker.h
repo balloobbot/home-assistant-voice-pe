@@ -17,6 +17,7 @@ namespace speaker_dsp {
 // Audio goes to the output speaker in parts of this size. When the output speaker takes only a part, the work on
 // the rest is lost.
 static const size_t CHUNK_FRAMES = 256;
+static const int32_t PREGAIN_ONE = 1 << 12;
 
 /// A speaker that changes the audio on its way to another speaker: an equalizer, then a peak limiter that keeps
 /// the audio below the level where the gain of the DAC clips it. It adds no delay and holds no audio.
@@ -57,10 +58,19 @@ class DspSpeaker : public Component, public speaker::Speaker {
   void set_equalizer_sample_rate(uint32_t sample_rate) { this->equalizer_sample_rate_ = sample_rate; }
   template<typename V> void set_equalizer_enabled(V enabled) { this->equalizer_enabled_ = enabled; }
 
+  // For the volume tests
+  /// A gain in dB (0 to 24) before the limiter. The limiter then also holds the peaks at full scale while the DAC
+  /// has no gain.
+  void set_pregain(float decibel);
+  /// The lowest gain of the limiter (Q30) since the last call.
+  int32_t take_limiter_gain_min() { return this->limiter_gain_min_.exchange(1 << 30); }
+  /// The level (24 bit range) that the limiter holds the peaks below.
+  int32_t limiter_ceiling() const { return this->ceiling_; }
+
  protected:
   /// Copies frames to buffer_ and processes them there.
   void process_(const uint8_t *data, size_t frames, uint8_t channels, uint8_t bytes_per_sample, bool equalize,
-                int32_t ceiling);
+                int32_t ceiling, int32_t pregain);
 
   speaker::Speaker *output_speaker_{nullptr};
   audio_dac::AudioDac *audio_dac_{nullptr};
@@ -76,6 +86,10 @@ class DspSpeaker : public Component, public speaker::Speaker {
   // Written by loop(), read by play() in the task of the caller
   std::atomic<int32_t> ceiling_{FULL_SCALE};
   std::atomic<bool> equalize_{false};
+  std::atomic<int32_t> pregain_{PREGAIN_ONE};  // Q12
+
+  // Written by play(), read and reset by the main loop
+  std::atomic<int32_t> limiter_gain_min_{1 << 30};
 
   uint32_t equalizer_sample_rate_{0};
   float limiter_volume_{-2.0f};  // the DAC volume that ceiling_ is for

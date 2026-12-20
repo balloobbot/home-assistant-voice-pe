@@ -164,6 +164,26 @@ template<typename T> void Dsp::process_(T *samples, size_t frames, uint8_t chann
   }
 }
 
+template<typename T> DSP_INLINE void gain_samples(T *samples, size_t count, int32_t gain, int64_t low, int64_t high) {
+  for (size_t index = 0; index < count; index++) {
+    int64_t value = ((int64_t) samples[index] * gain + (1 << 11)) >> 12;
+    if (value > high) {
+      value = high;
+    } else if (value < low) {
+      value = low;
+    }
+    samples[index] = (T) value;
+  }
+}
+
+void Dsp::apply_gain(int16_t *samples, size_t count, int32_t gain) {
+  gain_samples(samples, count, gain, INT16_MIN, INT16_MAX);
+}
+
+void Dsp::apply_gain(int32_t *samples, size_t count, int32_t gain) {
+  gain_samples(samples, count, gain, INT32_MIN, INT32_MAX);
+}
+
 void Dsp::process(int16_t *samples, size_t frames, uint8_t channels, bool equalize, int32_t ceiling) {
   this->process_(samples, frames, channels, equalize, ceiling);
 }

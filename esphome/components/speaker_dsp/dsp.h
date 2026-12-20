@@ -52,6 +52,10 @@ class Dsp {
   void process(int16_t *samples, size_t frames, uint8_t channels, bool equalize, int32_t ceiling);
   void process(int32_t *samples, size_t frames, uint8_t channels, bool equalize, int32_t ceiling);
 
+  /// Multiplies samples by a gain in Q12 and keeps them in the range of their type.
+  static void apply_gain(int16_t *samples, size_t count, int32_t gain);
+  static void apply_gain(int32_t *samples, size_t count, int32_t gain);
+
  protected:
   template<typename T> void equalize_(T *samples, size_t frames, uint8_t channels);
   template<typename T> void process_(T *samples, size_t frames, uint8_t channels, bool equalize, int32_t ceiling);
