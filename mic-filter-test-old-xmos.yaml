@@ -1,0 +1,11 @@
+# Test build of branch mic-filter for the office unit, with the XMOS firmware of the product YAML, which has
+# no filter. Not for normal use and not for a pull request. It shows that the build works on such a chip.
+packages:
+  home-assistant-voice: !include home-assistant-voice.factory.yaml
+
+external_components:
+  - source:
+      type: local
+      path: esphome/components
+    components:
+      - voice_kit
