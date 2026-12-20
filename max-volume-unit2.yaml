@@ -1,6 +1,6 @@
 # Test build for the volume range, for the second test unit: the test build of the full set plus actions that
-# change the volume range and the gain before the limiter while the unit runs. At its start it has the product
-# range (0.40 to 0.85) and no gain, so it then acts as full-test-unit2.yaml.
+# change the volume range, the gain before the limiter and the gain of announcements while the unit runs. At its
+# start it has the product range (0.40 to 0.85) and no gain, so it then acts as full-test-unit2.yaml.
 packages:
   unit2: !include full-test-unit2.yaml
 
@@ -27,6 +27,21 @@ api:
         - lambda: |-
             id(dsp_speaker).set_pregain(decibel);
             ESP_LOGI("maxvol", "G pregain=%.2f", decibel);
+    # Gain in whole dB for announcements only, 0 to 24. The gain before the limiter acts on all sound, so the
+    # media input of the mixer goes down by the same value. Media keeps its level, with fewer bits. Call it
+    # while the unit plays nothing: the two changes do not reach the speaker at the same time.
+    - action: soak_announce_gain
+      variables:
+        decibel: int
+      then:
+        - lambda: |-
+            id(announce_gain_db) = std::clamp<int>(decibel, 0, 24);
+            id(dsp_speaker).set_pregain(id(announce_gain_db));
+            ESP_LOGI("maxvol", "A announce_gain=%d", id(announce_gain_db));
+        - mixer_speaker.apply_ducking:
+            id: media_mixing_input
+            decibel_reduction: !lambda return id(announce_gain_db);
+            duration: 0.0s
 
 interval:
   # One line for each half second in which the limiter lowered the sound: its lowest gain and its ceiling in dB

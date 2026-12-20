@@ -129,6 +129,12 @@ psram:
   ignore_not_found: false  # The VPE has PSRAM, so this is safe. Allows configuring WiFi driver to use more resources (done automatically by the speaker media player)
 
 globals:
+  # Test builds: gain in dB that announcements get over media. The media input of the mixer is lower by this
+  # value at all times, and the speaker DSP adds it back to all sound.
+  - id: announce_gain_db
+    type: uint8_t
+    restore_value: no
+    initial_value: '0'
   # Global index for our LEDs. So that switching between different animation does not lead to unwanted effects.
   - id: global_led_animation_index
     type: int
@@ -261,7 +267,7 @@ switch:
       # Set back ducking ratio to zero
       - mixer_speaker.apply_ducking:
           id: media_mixing_input
-          decibel_reduction: 0
+          decibel_reduction: !lambda return 0 + id(announce_gain_db);
           duration: 1.0s
       # Refresh the LED ring
       - script.execute: control_leds
@@ -270,7 +276,7 @@ switch:
       # Duck audio
       - mixer_speaker.apply_ducking:
           id: media_mixing_input
-          decibel_reduction: 20
+          decibel_reduction: !lambda return 20 + id(announce_gain_db);
           duration: 0.0s
       # Enable stop wake word
       - micro_wake_word.enable_model: stop
@@ -1729,7 +1735,7 @@ media_player:
     on_announcement:
       - mixer_speaker.apply_ducking:
           id: media_mixing_input
-          decibel_reduction: 20
+          decibel_reduction: !lambda return 20 + id(announce_gain_db);
           duration: 0.0s
     on_state:
       if:
@@ -1743,7 +1749,7 @@ media_player:
         then:
           - mixer_speaker.apply_ducking:
               id: media_mixing_input
-              decibel_reduction: 0
+              decibel_reduction: !lambda return 0 + id(announce_gain_db);
               duration: 1.0s
 
 voice_kit:
@@ -1922,7 +1928,7 @@ voice_assistant:
         then:
           - mixer_speaker.apply_ducking:
               id: media_mixing_input
-              decibel_reduction: 20  # Number of dB quieter; higher implies more quiet, 0 implies full volume
+              decibel_reduction: !lambda return 20 + id(announce_gain_db);  # Number of dB quieter; higher implies more quiet, 0 implies full volume
               duration: 0.0s         # The duration of the transition (default is no transition)
   on_wake_word_detected:
     - if:
@@ -1931,7 +1937,7 @@ voice_assistant:
         then:
           - mixer_speaker.apply_ducking:
               id: media_mixing_input
-              decibel_reduction: 20
+              decibel_reduction: !lambda return 20 + id(announce_gain_db);
               duration: 0.0s
   on_wake_word_rejected:
     - lambda: id(voice_assistant_phase) = ${voice_assist_idle_phase_id};
@@ -1973,7 +1979,7 @@ voice_assistant:
     # Stop ducking audio.
     - mixer_speaker.apply_ducking:
         id: media_mixing_input
-        decibel_reduction: 0
+        decibel_reduction: !lambda return 0 + id(announce_gain_db);
         duration: 1.0s
     # If the end happened because of an error, let the error phase on for a second
     - if:
