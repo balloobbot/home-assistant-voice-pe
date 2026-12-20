@@ -1,0 +1,8 @@
+# Test build of branch mic-filter for the office unit with the other default of the filter (off). Not for normal
+# use and not for a pull request. After mic-filter-test.yaml, it shows that a unit with no stored choice follows
+# the default of the firmware, and that a unit with a stored choice keeps the choice.
+packages:
+  mic-filter-test: !include mic-filter-test.yaml
+
+substitutions:
+  mic_filter_default: "false"
