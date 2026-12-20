@@ -1,0 +1,18 @@
+# Test build of branch mic-filter for the office unit. Not for normal use and not for a pull request.
+# It is the factory build with the voice_kit component of this branch and a test image of the XMOS firmware
+# that has the two microphone filter (branch two-mic-filter-release of the XMOS firmware fork).
+packages:
+  home-assistant-voice: !include home-assistant-voice.factory.yaml
+
+voice_kit:
+  firmware:
+    url: https://github.com/balloobbot/voice-kit-xmos-firmware/releases/download/v1.4.1-filter-test.1/ffva_v1.4.1_upgrade.bin
+    version: "1.4.1"
+    md5: 5cc05b10d1f953768c6073f85d43b71f
+
+external_components:
+  - source:
+      type: local
+      path: esphome/components
+    components:
+      - voice_kit

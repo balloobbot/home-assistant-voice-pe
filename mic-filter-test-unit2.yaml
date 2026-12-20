@@ -1,0 +1,22 @@
+# Test build of branch mic-filter for the second test unit, a prototype with 8 MB of flash. Not for normal use
+# and not for a pull request. It is the 8 MB build with the voice_kit component of this branch and a test image
+# of the XMOS firmware that has the two microphone filter. It takes the WiFi from secrets.yaml.
+packages:
+  home-assistant-voice: !include home-assistant-voice.8mb.yaml
+
+voice_kit:
+  firmware:
+    url: https://github.com/balloobbot/voice-kit-xmos-firmware/releases/download/v1.4.1-filter-test.1/ffva_v1.4.1_upgrade.bin
+    version: "1.4.1"
+    md5: 5cc05b10d1f953768c6073f85d43b71f
+
+external_components:
+  - source:
+      type: local
+      path: esphome/components
+    components:
+      - voice_kit
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
