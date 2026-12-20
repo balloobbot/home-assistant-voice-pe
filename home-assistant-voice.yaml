@@ -33,6 +33,8 @@ substitutions:
   easter_egg_tick_sound_file: https://github.com/esphome/home-assistant-voice-pe/raw/dev/sounds/easter_egg_tick.mp3
   easter_egg_tada_sound_file: https://github.com/esphome/home-assistant-voice-pe/raw/dev/sounds/easter_egg_tada.mp3
   error_cloud_expired_sound_file: https://github.com/esphome/home-assistant-voice-pe/raw/dev/sounds/error_cloud_expired.mp3
+  # State of the background sound filter on a device where the user did not use its switch
+  mic_filter_default: "true"
 
 esphome:
   name: home-assistant-voice
@@ -187,6 +189,13 @@ globals:
     type: bool
     restore_value: no
     initial_value: 'false'
+  # Choice of the user for the background sound filter. 0: no choice, the device follows mic_filter_default. 1: on. 2: off.
+  # The device saves the value only after a change, so a device where the user made no choice stores nothing.
+  # Do not rename the id: the stored choice is found by it.
+  - id: mic_filter_choice
+    type: uint8_t
+    restore_value: yes
+    initial_value: '0'
 
 switch:
   # This is the master mute switch. It is exposed to Home Assistant. The user can only turn it on and off if the hardware switch is off. (The hardware switch overrides the software one)
@@ -279,6 +288,24 @@ switch:
       # Refresh LED
       - script.execute: control_leds
       - script.execute: timer_ringing_timeout
+  # Temporary switch for the two microphone filter of the XMOS chip, which removes a television or music in the room.
+  # It stores nothing itself: its state is the choice of the user, or mic_filter_default without a choice.
+  - platform: template
+    id: mic_filter
+    name: Background sound filter (temporary)
+    icon: "mdi:tune-vertical"
+    entity_category: config
+    restore_mode: DISABLED
+    lambda: |-
+      return id(mic_filter_choice) == 0 ? ${mic_filter_default} : id(mic_filter_choice) == 1;
+    turn_on_action:
+      - globals.set:
+          id: mic_filter_choice
+          value: '1'
+    turn_off_action:
+      - globals.set:
+          id: mic_filter_choice
+          value: '2'
   - platform: gpio
     pin: GPIO47
     id: internal_speaker_amp
@@ -1741,6 +1768,7 @@ voice_kit:
   id: voice_kit_component
   i2c_id: internal_i2c
   reset_pin: GPIO4
+  mic_filter: !lambda return id(mic_filter).state;
   firmware:
     url: https://github.com/esphome/voice-kit-xmos-firmware/releases/download/v1.3.1/ffva_v1.3.1_upgrade.bin
     version: "1.3.1"
@@ -1780,6 +1808,8 @@ micro_wake_word:
       internal: true
   vad:
   on_wake_word_detected:
+    # Hold the background sound filter from the wake word to the end of the command, so that it does not learn the voice of the user
+    - lambda: id(voice_kit_component).set_mic_filter_hold(true);
     # If the wake word is detected when the device is muted (Possible with the software mute switch): Do nothing
     - if:
         condition:
@@ -1829,6 +1859,14 @@ micro_wake_word:
                                   - delay: 300ms
                             - voice_assistant.start:
                                 wake_word: !lambda return wake_word;
+    # A wake word that does not start the voice assistant (it stops a timer or an announcement) gets no end event
+    - delay: 1s
+    - if:
+        condition:
+          not:
+            voice_assistant.is_running:
+        then:
+          - lambda: id(voice_kit_component).set_mic_filter_hold(false);
 
 select:
   - platform: template
@@ -1871,10 +1909,12 @@ voice_assistant:
     - lambda: id(voice_assistant_phase) = ${voice_assist_idle_phase_id};
     - script.execute: control_leds
   on_client_disconnected:
+    - lambda: id(voice_kit_component).set_mic_filter_hold(false);
     - voice_assistant.stop:
     - lambda: id(voice_assistant_phase) = ${voice_assist_not_ready_phase_id};
     - script.execute: control_leds
   on_error:
+    - lambda: id(voice_kit_component).set_mic_filter_hold(false);
     # Only set the error phase if the error code is different than duplicate_wake_up_detected or stt-no-text-recognized
     # These two are ignored for a better user experience
     - if:
@@ -1904,6 +1944,8 @@ voice_assistant:
           - script.execute: control_leds
   # When the voice assistant starts: Play a wake up sound, duck audio.
   on_start:
+    # A start without a wake word (the button, or the next turn of a conversation) also holds the background sound filter
+    - lambda: id(voice_kit_component).set_mic_filter_hold(true);
     - if:
         condition:
           lambda: return !id(va).is_wake_word_audio_active();
@@ -1922,6 +1964,7 @@ voice_assistant:
               decibel_reduction: 20
               duration: 0.0s
   on_wake_word_rejected:
+    - lambda: id(voice_kit_component).set_mic_filter_hold(false);
     - lambda: id(voice_assistant_phase) = ${voice_assist_idle_phase_id};
     - script.execute: control_leds
   on_listening:
@@ -1931,8 +1974,12 @@ voice_assistant:
     - lambda: id(voice_assistant_phase) = ${voice_assist_listening_for_command_phase_id};
     - script.execute: control_leds
   on_stt_vad_end:
+    # The command ended: release the background sound filter
+    - lambda: id(voice_kit_component).set_mic_filter_hold(false);
     - lambda: id(voice_assistant_phase) = ${voice_assist_thinking_phase_id};
     - script.execute: control_leds
+  on_stt_end:
+    - lambda: id(voice_kit_component).set_mic_filter_hold(false);
   on_intent_progress:
     - if:
         condition:
@@ -1955,6 +2002,7 @@ voice_assistant:
           - script.execute: activate_stop_word_once
   # When the voice assistant ends ...
   on_end:
+    - lambda: id(voice_kit_component).set_mic_filter_hold(false);
     - wait_until:
         not:
           voice_assistant.is_running:
