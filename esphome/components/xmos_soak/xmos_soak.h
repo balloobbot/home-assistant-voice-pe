@@ -39,6 +39,11 @@ class XmosSoak : public Component {
   void write_ref_gain(float gain);
   void write_u8(uint8_t command, uint8_t value);
   void write_float(uint8_t command, float value);
+  // Hold or release the two microphone canceller. A hold keeps its coefficients as they are, so that it
+  // does not learn the voice of a command. The chip ends a hold by itself after 20 s.
+  void hold(bool hold);
+  // Off: hold() sends no hold, to compare the canceller with and without the hold on one build
+  void set_hold_enabled(bool enabled);
   void force_update();
   void mark(const std::string &text);
   // Sends the frames of both channels as they come from the chip to a UDP port. Port 0 stops it.
@@ -67,6 +72,9 @@ class XmosSoak : public Component {
   bool has_loss_control_{false};
   bool has_ic_test_{false};
   bool has_mic_cleaner_{false};
+  bool has_hold_{false};
+  bool hold_enabled_{true};
+  bool held_{false};
 
   // Written by the microphone task
   Block ring_[RING_SIZE];

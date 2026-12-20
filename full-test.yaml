@@ -69,8 +69,45 @@ xmos_soak:
   voice_kit_id: voice_kit_component
   microphone: i2s_mics
 
+# The hold of the two microphone canceller (XMOS command 0x5F): from the wake word to the end of the command.
+# These actions come after the actions of the product YAML for the same trigger.
+micro_wake_word:
+  on_wake_word_detected:
+    - lambda: id(xmos_soak_id).hold(true);
+    # A wake word that starts no pipeline (it stops a timer or an announcement) gets no end event
+    - delay: 1s
+    - if:
+        condition:
+          not:
+            voice_assistant.is_running:
+        then:
+          - lambda: id(xmos_soak_id).hold(false);
+
+voice_assistant:
+  # A start without a wake word: the button, or the next turn of a conversation
+  on_start:
+    - lambda: id(xmos_soak_id).hold(true);
+  on_stt_vad_end:
+    - lambda: id(xmos_soak_id).hold(false);
+  on_stt_end:
+    - lambda: id(xmos_soak_id).hold(false);
+  on_wake_word_rejected:
+    - lambda: id(xmos_soak_id).hold(false);
+  on_error:
+    - lambda: id(xmos_soak_id).hold(false);
+  on_end:
+    - lambda: id(xmos_soak_id).hold(false);
+  on_client_disconnected:
+    - lambda: id(xmos_soak_id).hold(false);
+
 api:
   actions:
+    # Off: the canceller gets no hold. For a comparison of the canceller with and without the hold.
+    - action: soak_hold
+      variables:
+        enable: bool
+      then:
+        - lambda: id(xmos_soak_id).set_hold_enabled(enable);
     - action: xmos_stages
       variables:
         channel_0: int

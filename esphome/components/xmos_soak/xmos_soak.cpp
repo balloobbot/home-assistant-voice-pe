@@ -31,6 +31,7 @@ static const uint8_t CONF_AGC_UPPER = 0x58;
 static const uint8_t CONF_IC_RESETS = 0x5A;
 static const uint8_t CONF_MIC_CLEANER = 0x5B;
 static const uint8_t CONF_MIC_CLEANER_TICKS = 0x5E;
+static const uint8_t CONF_MIC_CLEANER_HOLD = 0x5F;
 static const uint8_t CONF_FLASH_STATUS = 0x60;
 
 void XmosSoak::setup() {
@@ -211,7 +212,7 @@ void XmosSoak::log_agc_() {
   memcpy(&limiter, agc + 8, 4);
   memcpy(&held, agc + 12, 4);
   // Commands that only some images have
-  char extra[160] = "";
+  char extra[200] = "";
   int pos = 0;
   float floor;
   uint8_t flag;
@@ -231,7 +232,9 @@ void XmosSoak::log_agc_() {
   uint32_t cleaner_ticks;
   if (this->has_mic_cleaner_ && this->read_(RESID_CONF, CONF_MIC_CLEANER, &flag, 1) &&
       this->read_(RESID_CONF, CONF_MIC_CLEANER_TICKS, reinterpret_cast<uint8_t *>(&cleaner_ticks), 4))
-    snprintf(extra + pos, sizeof(extra) - pos, " cleaner=%u cleaner_us=%" PRIu32, flag, cleaner_ticks / 100);
+    pos += snprintf(extra + pos, sizeof(extra) - pos, " cleaner=%u cleaner_us=%" PRIu32, flag, cleaner_ticks / 100);
+  if (this->has_hold_ && this->read_(RESID_CONF, CONF_MIC_CLEANER_HOLD, &flag, 1))
+    snprintf(extra + pos, sizeof(extra) - pos, " hold=%u hold_enabled=%u", flag, this->hold_enabled_);
   ESP_LOGD(TAG, "P t=%" PRIu32 " mode=%u gain=%.1f limiter=%.4f held=%" PRIu32 " vnr=%u%s", millis(), agc[0], gain,
            limiter, held, vnr, extra);
 }
@@ -256,6 +259,7 @@ void XmosSoak::log_status() {
   this->has_loss_control_ = this->read_(RESID_CONF, CONF_AGC_LOSS_CONTROL, probe, 1, true);
   this->has_ic_test_ = this->read_(RESID_CONF, CONF_IC_RESETS, probe, 4, true);
   this->has_mic_cleaner_ = this->read_(RESID_CONF, CONF_MIC_CLEANER, probe, 1, true);
+  this->has_hold_ = this->read_(RESID_CONF, CONF_MIC_CLEANER_HOLD, probe, 1, true);
   ESP_LOGI(TAG,
            "S t=%" PRIu32 " version=%u.%u.%u%s dfu_state=%u stage0=%u stage1=%u ref_gain=%.4f ref_channels=%u flash_ok=%u sr1=0x%02X "
            "sr2=0x%02X jedec=%02X%02X%02X gain_controls=%u loss_control=%u failed=%u i2c_errors=%" PRIu32 " status_errors=%" PRIu32
@@ -320,6 +324,25 @@ void XmosSoak::write_u8(uint8_t command, uint8_t value) {
 void XmosSoak::write_float(uint8_t command, float value) {
   const bool ok = this->write_(command, reinterpret_cast<const uint8_t *>(&value), 4);
   ESP_LOGI(TAG, "Write: command 0x%02X = %.4f, ok %u, t=%" PRIu32, command, value, ok, millis());
+}
+
+void XmosSoak::hold(bool hold) {
+  // A command has several end events. Only the first one after a hold sends the release.
+  if (hold ? !this->hold_enabled_ : !this->held_)
+    return;
+  if (this->paused_ || !this->has_hold_)
+    return;
+  this->held_ = hold;
+  const uint8_t value = hold;
+  const bool ok = this->write_(CONF_MIC_CLEANER_HOLD, &value, 1);
+  ESP_LOGI(TAG, "HOLD %u ok=%u t=%" PRIu32, value, ok, millis());
+}
+
+void XmosSoak::set_hold_enabled(bool enabled) {
+  if (!enabled)
+    this->hold(false);
+  this->hold_enabled_ = enabled;
+  ESP_LOGI(TAG, "Hold of the canceller %s, t=%" PRIu32, enabled ? "enabled" : "disabled", millis());
 }
 
 void XmosSoak::force_update() {
