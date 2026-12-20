@@ -3,6 +3,7 @@
 # that has the two microphone filter (branch two-mic-filter-release of the XMOS firmware fork).
 packages:
   home-assistant-voice: !include home-assistant-voice.factory.yaml
+  readback: !include mic-filter-test-readback.yaml
 
 voice_kit:
   firmware:

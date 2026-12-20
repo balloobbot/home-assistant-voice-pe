@@ -1,0 +1,12 @@
+# For the test builds of branch mic-filter only. Each minute it reads the state of the two microphone filter
+# from the XMOS chip (command 0x5B) and logs it, so that a test sees that the filter is on and stays on.
+# status=0 value=1: on. status=0 value=0: off. Another status: the firmware of the chip has no filter.
+interval:
+  - interval: 60s
+    then:
+      - lambda: |-
+          const uint8_t req[] = {241, 0x5B | 0x80, 2};
+          uint8_t resp[2] = {0xFF, 0xFF};
+          id(voice_kit_component).write(req, sizeof(req));
+          id(voice_kit_component).read(resp, sizeof(resp));
+          ESP_LOGD("mic_filter_test", "Filter on the chip: status=%u value=%u", resp[0], resp[1]);

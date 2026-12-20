@@ -2,6 +2,7 @@
 # no filter. Not for normal use and not for a pull request. It shows that the build works on such a chip.
 packages:
   home-assistant-voice: !include home-assistant-voice.factory.yaml
+  readback: !include mic-filter-test-readback.yaml
 
 external_components:
   - source:

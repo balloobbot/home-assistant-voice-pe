@@ -3,6 +3,7 @@
 # of the XMOS firmware that has the two microphone filter. It takes the WiFi from secrets.yaml.
 packages:
   home-assistant-voice: !include home-assistant-voice.8mb.yaml
+  readback: !include mic-filter-test-readback.yaml
 
 voice_kit:
   firmware:
