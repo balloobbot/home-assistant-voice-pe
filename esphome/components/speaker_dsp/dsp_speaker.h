@@ -61,6 +61,12 @@ class DspSpeaker : public Component, public speaker::Speaker {
   void set_equalizer_sample_rate(uint32_t sample_rate) { this->equalizer_sample_rate_ = sample_rate; }
   template<typename V> void set_equalizer_enabled(V enabled) { this->equalizer_enabled_ = enabled; }
 
+  // For the level tests
+  /// The lowest gain of the limiter (Q30) since the last call.
+  int32_t take_limiter_gain_min() { return this->limiter_gain_min_.exchange(1 << 30); }
+  /// The level (24 bit range) that the limiter holds the peaks below. With a gain it is at most full scale.
+  int32_t limiter_ceiling() const { return this->ceiling_; }
+
  protected:
   bool has_unplayed_audio() const override { return !this->output_speaker_->is_played_out(); }
 
@@ -84,6 +90,8 @@ class DspSpeaker : public Component, public speaker::Speaker {
   std::atomic<int32_t> ceiling_{FULL_SCALE};
   std::atomic<bool> equalize_{false};
   std::atomic<int32_t> input_gain_{INPUT_GAIN_ONE};
+  // Written by play(), read by the test log
+  std::atomic<int32_t> limiter_gain_min_{1 << 30};
 
   uint32_t equalizer_sample_rate_{0};
   float limiter_volume_{-2.0f};  // the DAC volume that ceiling_ is for

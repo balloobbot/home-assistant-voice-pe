@@ -1,0 +1,51 @@
+# Test build for the gain of announcements, for the second test unit: the test build of the full set plus an
+# action that changes the gain of announcements while the unit runs. At its start it has no gain, so it then
+# acts as full-test-unit2.yaml.
+packages:
+  unit2: !include full-test-unit2.yaml
+
+globals:
+  - id: announce_gain_db
+    type: float
+    initial_value: "0.0"
+  - id: announce_dac_limiter
+    type: bool
+    initial_value: "true"
+
+speaker:
+  - id: !extend announcement_dsp_speaker
+    gain: !lambda return id(announce_gain_db);
+    limiter:
+      enabled: !lambda return id(announce_dac_limiter);
+
+api:
+  actions:
+    # Gain in dB for announcements only, 0 to 24. With dac_limiter off, the limiter of announcements holds their
+    # peaks at full scale only. With it on, it also holds them below the level where the gain of the DAC clips.
+    - action: soak_announce_gain
+      variables:
+        decibel: float
+        dac_limiter: bool
+      then:
+        - lambda: |-
+            id(announce_gain_db) = clamp(decibel, 0.0f, 24.0f);
+            id(announce_dac_limiter) = dac_limiter;
+            ESP_LOGI("anngain", "A announce_gain=%.2f dac_limiter=%d", id(announce_gain_db), dac_limiter);
+
+interval:
+  # One line for each half second in which a limiter lowered the sound: its lowest gain and its ceiling in dB.
+  # LA is the limiter of announcements, L is the limiter behind the mixer.
+  - interval: 500ms
+    then:
+      - lambda: |-
+          int32_t gain = id(announcement_dsp_speaker).take_limiter_gain_min();
+          if (gain < (1 << 30)) {
+            ESP_LOGI("anngain", "LA gain=%.2f ceiling=%.2f dac=%.4f", 20.0f * log10f(gain / 1073741824.0f),
+                     20.0f * log10f(id(announcement_dsp_speaker).limiter_ceiling() / 8388608.0f),
+                     id(aic3204_dac).volume());
+          }
+          gain = id(dsp_speaker).take_limiter_gain_min();
+          if (gain < (1 << 30)) {
+            ESP_LOGI("anngain", "L gain=%.2f ceiling=%.2f dac=%.4f", 20.0f * log10f(gain / 1073741824.0f),
+                     20.0f * log10f(id(dsp_speaker).limiter_ceiling() / 8388608.0f), id(aic3204_dac).volume());
+          }

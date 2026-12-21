@@ -1632,9 +1632,18 @@ speaker:
         timeout: never
 
   # Virtual speakers to resample each pipelines' audio, if necessary, as the mixer speaker requires the same sample rate
+  # Its limiter keeps the peaks of announcements at full scale when they get a gain
+  - platform: speaker_dsp
+    id: announcement_dsp_speaker
+    output_speaker: announcement_mixing_input
+    bits_per_sample: 16
+    num_channels: 1
+    sample_rate: 48000
+    limiter:
+      audio_dac: aic3204_dac
   - platform: resampler
     id: announcement_resampling_speaker
-    output_speaker: announcement_mixing_input
+    output_speaker: announcement_dsp_speaker
     sample_rate: 48000
     bits_per_sample: 16
   - platform: resampler

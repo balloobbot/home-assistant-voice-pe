@@ -133,6 +133,10 @@ size_t DspSpeaker::play(const uint8_t *data, size_t length, TickType_t ticks_to_
     const size_t frames = std::min((length - done) / frame_bytes, CHUNK_FRAMES);
     const DspState before = this->dsp_.state();
     this->process_(data + done, frames, channels, bytes_per_sample, equalize, ceiling, input_gain);
+    const int32_t gain = this->dsp_.state().gain;
+    if (gain < this->limiter_gain_min_.load(std::memory_order_relaxed)) {
+      this->limiter_gain_min_ = gain;
+    }
     const size_t written =
         this->output_speaker_->play(this->buffer_, frames * frame_bytes, ticks_to_wait) / frame_bytes;
     if (written < frames) {
