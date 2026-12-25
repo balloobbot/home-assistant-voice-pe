@@ -57,8 +57,8 @@ enum ConfCommands : uint8_t {
   CONFIGURATION_SERVICER_RESID_CHANNEL_1_PIPELINE_STAGE = 0x40,
   CONFIGURATION_SERVICER_RESID_AEC_REF_GAIN = 0x50,      // firmware 1.3.104+: float32 linear gain
   CONFIGURATION_SERVICER_RESID_AEC_REF_CHANNELS = 0x51,  // firmware 1.4.2+: uint8, 1 or 2
-  CONFIGURATION_SERVICER_RESID_MIC_FILTER = 0x5B,       // uint8: 1 = the two microphone filter is on
-  CONFIGURATION_SERVICER_RESID_MIC_FILTER_HOLD = 0x5F,  // uint8, write only: 1 = hold, 0 = release
+  CONFIGURATION_SERVICER_RESID_MIC_FILTER = 0x5B,        // uint8: 1 = the two microphone filter is on
+  CONFIGURATION_SERVICER_RESID_MIC_FILTER_HOLD = 0x5F,   // uint8, write only: 1 = hold, 0 = release
 };
 
 enum PipelineStages : uint8_t {
